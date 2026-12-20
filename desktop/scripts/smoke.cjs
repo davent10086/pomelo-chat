@@ -104,6 +104,9 @@ async function run() {
   assert(composer && sendButton && composer.y + composer.height <= sendButton.y + 2, 'composer leaves room for bottom toolbar');
   await assistant.getByLabel('关联当前聊天', { exact: true }).check();
   await expect(assistant.getByText('当前：林晓')).toBeVisible();
+  // On narrow screens the active conversation replaces the chat list.
+  const backToChats = main.getByRole('button', { name: '会话列表', exact: true });
+  if (await backToChats.isVisible()) await backToChats.click();
   await main.locator('[id="chatList_group_7"]').click();
   await expect(assistant.getByText('当前：产品设计讨论群')).toBeVisible();
   await main.getByRole('button', { name: '通讯录', exact: true }).click();
