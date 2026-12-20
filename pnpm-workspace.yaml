@@ -3,6 +3,12 @@ packages:
   - client
   - desktop
 
+overrides:
+  '@prisma/config@7.10.1>effect': 3.22.1
+  'follow-redirects@<1.16.2': 1.16.2
+  'undici@>=7 <7.30.1': 7.30.1
+  'cross-spawn@>=7 <7.1.1': 7.1.2
+
 onlyBuiltDependencies:
   - '@prisma/engines'
   - prisma

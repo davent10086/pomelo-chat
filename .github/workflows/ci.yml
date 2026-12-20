@@ -15,6 +15,7 @@ jobs:
       - run: corepack enable
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:desktop
+      - run: pnpm exec playwright install chromium
       - run: pnpm test:desktop:smoke
       - run: pnpm build:desktop
       - uses: actions/upload-artifact@v4
