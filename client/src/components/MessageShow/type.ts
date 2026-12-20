@@ -21,6 +21,7 @@ export interface IMessageItem {
 	id?: number;
 	client_msg_id?: string | null;
 	clientMsgId?: string;
+	event_seq?: number;
 	room_seq?: number;
 	read?: boolean;
 	failureReason?: string;

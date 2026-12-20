@@ -127,3 +127,76 @@ test('refresh cancellation suppresses stale results and allows remount/retry aft
   assert.equal(calls, 3);
   refresh.cancel();
 });
+
+test('full resync replays cached rows and preserves a second resync during pagination', async () => {
+  const source = fs.readFileSync(path.join(repoRoot, 'client/src/pages/chat/useChatSocket.ts'), 'utf8');
+  const output = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 }
+  }).outputText;
+  let socket;
+  const requests = [], states = [], first = deferred(), interrupted = deferred();
+  const row = (id, recalled = false) => ({ id, room_seq: id, sender_id: 1, room: 'r', recalled,
+    content: recalled ? 'recalled' : 'original' });
+  const page = (messages, hasMore = false) => ({ data: { code: 200, data: { messages, hasMore } } });
+  const mocks = {
+    './history-sync': load('../pages/chat/history-sync.ts'),
+    react: {
+      useEffect() {}, useCallback: fn => fn, useRef: current => ({ current }),
+      useState(value) {
+        const state = { value };
+        states.push(state);
+        return [value, next => { state.value = typeof next === 'function' ? next(state.value) : next; }];
+      }
+    },
+    '@/config': {}, '@/utils/storage': { tokenStorage: { getItem() {} } },
+    '@/utils/message-merge': { mergeMessages }, '@/utils/safe-parse': { safeParse: JSON.parse },
+    '@/utils/websocket': { default: class { connect() { socket = this; } destroy() {} } },
+    './send-queue': { SendQueue: class { acknowledge() {} recover() {} disconnected() {} stop() {} } },
+    '@/utils/request': { default: { get: async (_, { params }) => {
+      requests.push(params.afterSeq);
+      if (requests.length === 1) return first.promise;
+      if (requests.length === 5) return interrupted.promise;
+      return params.afterSeq === 79 ? page([row(80, true)], true) : page([row(100)]);
+    } } }
+  };
+  const api = {};
+  new Function('exports', 'require', output)(api, key => mocks[key]);
+  const session = api.useChatSocket({ onError: assert.fail });
+  session.openConversation({ room: 'r', type: 'group', sender_id: 2 });
+  const receive = data => socket.onMessage({ data: JSON.stringify(data) });
+  await receive({ name: 'history', messages: [row(80), row(100)] });
+  const sync = receive({ name: 'resync' });
+  await receive({ name: 'resync' });
+  first.resolve(page([row(80), row(100)]));
+  await sync;
+  assert.deepEqual(requests, [79, 79, 80]);
+  const history = states.find(state => Array.isArray(state.value) && state.value.length).value;
+  assert.deepEqual(history.map(item => item.content), ['recalled', 'original']);
+  await receive({ name: 'resync', fromSeq: 99 });
+  assert.equal(requests.at(-1), 99);
+  const pending = receive({ name: 'resync' });
+  socket.onClose();
+  interrupted.resolve(page([row(80)]));
+  await pending;
+  assert.equal(requests.length, 5, 'no requests while disconnected');
+  await receive({ name: 'history', messages: [row(100)] });
+  assert.deepEqual(requests.slice(5), [79, 80], 'resume interrupted recovery after reconnect');
+  session.leaveConversation();
+
+  const deltas = [];
+  mocks['@/utils/request'].default.get = async (_, { params }) => {
+    deltas.push(params);
+    const result = page([row(80, true)]);
+    result.data.data.eventCursor = 101;
+    return result;
+  };
+  session.openConversation({ room: 'r', type: 'group', sender_id: 2 });
+  await receive({ name: 'history', eventCursor: 100, messages: [row(80), row(100)] });
+  await receive({ name: 'resync' });
+  assert.equal(deltas[0].afterEvent, 100);
+  assert.equal(deltas[0].afterSeq, undefined);
+  assert.equal(states.find(state => Array.isArray(state.value) && state.value.length).value[0].content, 'recalled');
+  await receive({ name: 'resync' });
+  assert.equal(deltas[1].afterEvent, 101);
+  session.leaveConversation();
+});

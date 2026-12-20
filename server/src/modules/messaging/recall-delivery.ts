@@ -1,24 +1,29 @@
-import { pendingRecalls, completeRecall } from './repository';
-import type { HistoryMessageRow } from './contracts';
+import { claimNextRecall, completeRecall, renewRecallLease, retryRecall } from './repository';
+import { MessageOutboxWorker, type OutboxQueue } from './outbox';
+import type { OutboxDeliveryContext } from './contracts';
 
-let timer: NodeJS.Timeout | undefined;
-let active: Promise<void> | undefined;
-export function startRecallDelivery(deliver: (row: HistoryMessageRow & { type: 'private' | 'group' }) => Promise<void>) {
-	if (timer) return;
-	const drain = () => {
-		if (active) return;
-		active = (async () => {
-			for (const row of await pendingRecalls()) {
-				await deliver(row);
-				await completeRecall(row.id);
-			}
-		})().catch(error => console.error('[message] recall delivery will retry:', error instanceof Error ? error.message : String(error)))
-			.finally(() => { active = undefined; });
-	};
-	timer = setInterval(drain, 1000); timer.unref(); drain();
+const recallQueue: OutboxQueue = {
+	name: 'recall_outbox',
+	pollMs: 1000,
+	concurrency: 2,
+	claimNext: claimNextRecall,
+	renew: renewRecallLease,
+	complete: completeRecall,
+	retry: retryRecall
+};
+
+export const createRecallWorker = (deliver: (id: number, context: OutboxDeliveryContext) => Promise<void>) =>
+	new MessageOutboxWorker(deliver, {}, recallQueue);
+
+let worker: MessageOutboxWorker | undefined;
+export function startRecallDelivery(deliver: (id: number, context: OutboxDeliveryContext) => Promise<void>) {
+	if (worker) return;
+	worker = createRecallWorker(deliver);
+	worker.start();
+	void worker.flush();
 }
+export const recallWorkerReady = () => !!worker?.isHealthy();
 export async function stopRecallDelivery() {
-	if (timer) clearInterval(timer);
-	timer = undefined;
-	await active;
+	await worker?.stop();
+	worker = undefined;
 }

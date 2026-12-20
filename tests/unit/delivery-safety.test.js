@@ -52,12 +52,29 @@ test('large-group fanout batches permission reads and still rejects revoked user
   assert.equal(sockets[30].closeCode, 4001); assert.equal(sockets[31].closeCode, 4003);
 });
 
+test('an expired delivery does not close group sockets after the permission lookup', async t => {
+  cleanRooms(t);
+  const controller = new AbortController();
+  patch(t, social, { findAccessibleGroupMembers: async () => {
+    controller.abort(new Error('lease expired'));
+    throw new Error('authorization unavailable');
+  } });
+  const room = 'cancelled-batch';
+  const sockets = Array.from({ length: 16 }, (_, index) => socket(room, 'group', index + 1));
+  const frame = { name: 'message_updated', room, message: { id: 1 } };
+  await assert.rejects(delivery.sendLocalRoom(room, frame, undefined, () => controller.signal.throwIfAborted()), /lease expired/);
+  assert.ok(sockets.every(ws => ws.readyState === 1 && ws.frames.length === 0));
+});
+
 test('group list notifications publish bounded batches and filter revoked local sessions', async t => {
   cleanRooms(t);
   const { notifyChatListUsers, startNotificationDelivery, stopNotificationDelivery } = require('../../server/src/modules/realtime/notification');
   const { registerNotificationSocket, stopNotificationConnections } = require('../../server/src/modules/realtime/connections');
   const publications = [];
-  patch(t, fanoutPublisher, { publish: async (_channel, raw) => { publications.push(JSON.parse(raw)); } });
+  patch(t, fanoutPublisher, {
+    mget: async (...keys) => keys.map(key => key.includes('offline-') ? null : 'legacy-lease'),
+    publish: async (_channel, raw) => { publications.push(JSON.parse(raw)); }
+  });
   const status = Object.getOwnPropertyDescriptor(fanoutPublisher, 'status');
   Object.defineProperty(fanoutPublisher, 'status', { configurable: true, value: 'ready' });
   t.after(async () => { if (status) Object.defineProperty(fanoutPublisher, 'status', status); else delete fanoutPublisher.status; stopNotificationDelivery(); await stopNotificationConnections(); });
@@ -80,8 +97,16 @@ test('group list notifications publish bounded batches and filter revoked local 
   subscriber.emit('message', 'channel', JSON.stringify({ instance: 'foreign', usernames: names, data: { name: 'chatList' } }));
   await tick();
   assert.equal(sockets[0].frames.length, 2);
+  subscriber.emit('ready');
+  await tick();
+  assert.equal(sockets[0].frames.at(-1).name, 'notification_resync');
   await notifyChatListUsers(Array.from({ length: 600 }, (_, index) => `offline-${index}`), () => {});
-  assert.deepEqual(publications.slice(1).map(event => event.usernames.length), [256, 256, 88]);
+  assert.equal(publications.length, 1, 'offline recipients generate no publication');
+  const targets = [];
+  fanoutPublisher.mget = async (...keys) => keys.map((_, i) => i % 2 ? 'remoteA:lease' : 'remoteB:lease');
+  fanoutPublisher.publish = async (channel, raw) => targets.push([channel.split(':').pop(), JSON.parse(raw).usernames.length]);
+  await notifyChatListUsers(Array.from({ length: 600 }, (_, i) => 'remote-' + i), () => {});
+  assert.deepEqual(targets, [['remoteB',128],['remoteA',128],['remoteB',128],['remoteA',128],['remoteB',44],['remoteA',44]]);
 });
 
 test('ordinary local/foreign fanout rechecks group and private membership, before receipts', async t => {
@@ -101,7 +126,7 @@ test('ordinary local/foreign fanout rechecks group and private membership, befor
   const subscriber = new EventEmitter(); subscriber.subscribe = async () => {}; subscriber.disconnect = () => {};
   patch(t, better_chat, { duplicate: () => subscriber });
   await delivery.subscribeRoomFanout();
-  subscriber.emit('message', 'channel', JSON.stringify({ instanceId: 'another-instance', room: 'group-room', message: { ...body, id: 11, room_seq: 2 } }));
+  subscriber.emit('message', delivery.roomChannel('group-room'), JSON.stringify({ instanceId: 'another-instance', room: 'group-room', message: { ...body, id: 11, room_seq: 2 } }));
   await tick();
   assert.equal(group.frames.length, 1); assert.equal(group.closeCode, 4003);
   assert.equal(metric('pomelo_delivery_receipts_requested_total'), receipts);
@@ -253,7 +278,7 @@ test('Outbox notifications use the non-queuing publisher and recheck cancellatio
   t.after(() => removeNotificationSocket('recipient', ws));
   let publishes = 0;
   patch(t, better_chat, { publish: async () => { throw Error('Must not use offline-queuing shared client'); } });
-  patch(t, fanoutPublisher, { status: 'ready', publish: async () => { publishes++; return 0; } });
+  patch(t, fanoutPublisher, { status: 'ready', get: async () => 'legacy', publish: async () => { publishes++; return 0; } });
   const controller = new AbortController();
   const work = NotificationUser({ receiver_username: 'recipient', name: 'chatList' }, () => controller.signal.throwIfAborted());
   const rejected = assert.rejects(work, /cancelled/);
@@ -273,7 +298,7 @@ test('batched notifications recheck cancellation after asynchronous session vali
   registerNotificationSocket('batch-cancel', ws, async () => {});
   t.after(() => removeNotificationSocket('batch-cancel', ws));
   patch(t, better_chat, { publish: async () => { throw Error('must use non-queuing publisher'); } });
-  patch(t, fanoutPublisher, { status: 'ready', publish: async () => 0 });
+  patch(t, fanoutPublisher, { status: 'ready', mget: async () => ['legacy'], publish: async () => 0 });
   const controller = new AbortController();
   const work = notifyChatListUsers(['batch-cancel'], () => controller.signal.throwIfAborted());
   const rejected = assert.rejects(work, /cancelled/);
@@ -291,4 +316,55 @@ test('default and relative upload roots are independent of startup cwd', () => {
     });
     assert.deepEqual(outputs, [path.join(root, 'server', configured || 'uploads'), path.join(root, 'server', configured || 'uploads')]);
   }
+});
+
+test('exhausted head requests local and remote recovery from before its sequence', async t => {
+  cleanRooms(t);
+  const ws = socket('recovery', 'group');
+  patch(t, social, { findAccessibleGroupRoom: async () => [{ id: 10 }] });
+  const frames = [];
+  patch(t, fanoutPublisher, { status: 'ready', publish: async (_, raw) => frames.push(JSON.parse(raw)) });
+  const context = { assertLease: async () => {}, checkActive() {} };
+  await delivery.recoverRoomMessage('recovery', 80, context);
+  const frame = { name: 'resync', fromSeq: 79 };
+  assert.deepEqual(ws.frames, [frame]);
+  assert.deepEqual(frames.map(item => item.message), [frame]);
+  fanoutPublisher.publish = async () => { throw Error('offline'); };
+  await assert.rejects(delivery.recoverRoomMessage('recovery', 81, context), /offline/);
+  assert.equal(ws.frames.length, 1);
+});
+
+test('room subscription is shared through the last departure and restored after reconnect', async t => {
+  cleanRooms(t);
+  const connection = new EventEmitter(), joined = [], left = [];
+  let release;
+  const joining = new Promise(resolve => { release = resolve; });
+  const channel = delivery.roomChannel('shared');
+  connection.subscribe = async (...channels) => {
+    joined.push(...channels);
+    if (channels.includes(channel)) await joining;
+  };
+  connection.unsubscribe = async name => left.push(name);
+  connection.disconnect = () => {};
+  patch(t, better_chat, { duplicate: () => connection });
+  await delivery.subscribeRoomFanout();
+  const a = new EventEmitter(), b = new EventEmitter();
+  const first = delivery.joinRoomFanout('shared', a);
+  let ready = false;
+  const second = delivery.joinRoomFanout('shared', b).then(() => { ready = true; });
+  await tick();
+  assert.equal(ready, false);
+  assert.equal(joined.filter(name => name === channel).length, 1);
+  a.emit('close');
+  assert.deepEqual(left, []);
+  release();
+  await Promise.all([first, second]);
+  connection.emit('ready');
+  await tick();
+  assert.equal(joined.filter(name => name === channel).length, 2);
+  b.emit('close');
+  assert.deepEqual(left, [channel]);
+  connection.emit('ready');
+  await tick();
+  assert.equal(joined.filter(name => name === channel).length, 2);
 });

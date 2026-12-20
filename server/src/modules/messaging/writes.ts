@@ -25,42 +25,37 @@ export const writeAndSend = async (
 	msg.file_name = msg.media_type === 'text' ? null : normalizeFileName(msg.file_name);
 	// Bootstrap outside the transaction: existing rooms must not take insert/upsert locks.
 	const existingConversation = await repository.findWriteConversation<
-		Array<{ id: number; statistics_room: string | null }>
-	>([room]);
-	// Preserve resolution of already committed retries even while rejecting new writes.
-	const prior = msg.client_msg_id
-		? await repository.findMessageByClientId<HistoryMessageRow[]>([
-				msg.sender_id,
-				msg.client_msg_id
-			])
-		: [];
-	if (!prior.length) await admitMessage(msg.sender_id, room, type, existingConversation[0]?.id);
+		Array<{ id: number; statistics_room: string | null; committed: number }>
+	>([msg.sender_id, msg.client_msg_id || null, room]);
+	// Existing retries bypass admission but still recheck payload identity under lock.
+	if (!Number(existingConversation[0]?.committed)) await admitMessage(msg.sender_id, room, type, existingConversation[0]?.id);
 	if (!existingConversation.length)
 		await repository.ensureWriteConversation([room, type, msg.receiver_id]);
 	if (!existingConversation[0]?.statistics_room) await repository.ensureMessageStatistics([room]);
 	const saved = await withTransaction(
 		async query => {
 			const conversations = await repository.lockWriteConversation<
-				Array<{ id: number; last_seq: number }>
+				Array<{ id: number; last_seq: number; last_event_seq: number }>
 			>([room], query);
 			if (!conversations.length) throw new Error('Conversation not found');
-			if (sessionGuard && !(await sessionGuard()))
-				throw new Error('Session revoked while waiting for transaction');
-			if (msg.client_msg_id) {
-				const existing = await repository.findMessageByClientId<HistoryMessageRow[]>(
-					[msg.sender_id, msg.client_msg_id],
-					query
-				);
-				if (existing.length) {
-					if (
-						existing[0].room !== room ||
-						existing[0].content !== msg.content ||
-						existing[0].media_type !== msg.media_type ||
-						(existing[0].file_name || null) !== msg.file_name
-					)
-						throw new Error('Idempotency key conflict');
-					return { row: existing[0], inserted: false };
-				}
+			// Both checks must observe the post-lock state. Overlap the Redis
+			// round trip with the SQL read and still revalidate before commit.
+			const [valid, existing] = await Promise.all([
+				sessionGuard ? sessionGuard() : true,
+				msg.client_msg_id
+					? repository.findMessageByClientId<HistoryMessageRow[]>([msg.sender_id, msg.client_msg_id], query)
+					: []
+			]);
+			if (!valid) throw new Error('Session revoked while waiting for transaction');
+			if (existing.length) {
+				if (
+					existing[0].room !== room ||
+					existing[0].content !== msg.content ||
+					existing[0].media_type !== msg.media_type ||
+					(existing[0].file_name || null) !== msg.file_name
+				)
+					throw new Error('Idempotency key conflict');
+				return { row: existing[0], inserted: false };
 			}
 			const insertId = await persistMessage(query, msg, conversations[0]);
 			if (sessionGuard && !(await sessionGuard())) throw new Error('Session revoked before commit');

@@ -14,6 +14,7 @@ import {
 export const formatHistoryMessages = (rows: HistoryMessageRow[]) =>
 	rows.map(item => ({
 		id: item.id,
+		event_seq: Number(item.event_seq || 0),
 		...(item.recalled_at ? { recalled: true } : {}),
 		client_msg_id: item.client_msg_id,
 		room_seq: Number(item.room_seq || item.id),
@@ -34,7 +35,8 @@ export const fetchHistoryMessages = async (
 	type: ChatType,
 	beforeId?: number,
 	limit = HISTORY_PAGE_SIZE,
-	afterSeq?: number
+	afterSeq?: number,
+	afterEvent?: number
 ) => {
 	const authorized = await authorizeChatRoom(userId, room, type);
 	if (!authorized) return null;
@@ -51,6 +53,15 @@ export const fetchHistoryMessages = async (
 		Math.min(Math.floor(Number(limit) || HISTORY_PAGE_SIZE), MAX_HISTORY_PAGE_SIZE)
 	);
 	const hasCursor = Number.isInteger(beforeId) && Number(beforeId) > 0;
+	if (afterEvent !== undefined) {
+		const changes = await readModel.listChanges<HistoryMessageRow[]>([room, type, afterEvent, safeLimit + 1]);
+		const rows = changes.slice(0, safeLimit);
+		return {
+			authorized, peerReadSeq, messages: formatHistoryMessages(rows), hasMore: changes.length > safeLimit,
+			eventCursor: rows.length ? Number(rows[rows.length - 1].event_seq) : afterEvent,
+			nextAfterSeq: undefined, nextBeforeId: undefined
+		};
+	}
 	if (Number.isSafeInteger(afterSeq) && Number(afterSeq) >= 0) {
 		const page = await readModel.listHistoryAfterSequence<HistoryMessageRow[]>([
 			room,
@@ -65,10 +76,13 @@ export const fetchHistoryMessages = async (
 			messages: formatHistoryMessages(rows),
 			hasMore: page.length > safeLimit,
 			nextBeforeId: rows[0]?.id,
+			eventCursor: undefined,
 			nextAfterSeq: rows.length ? Number(rows[rows.length - 1].room_seq) : afterSeq
 		};
 	}
 
+	// Read the watermark first. Concurrent commits can be replayed but never skipped.
+	const eventCursor = hasCursor ? undefined : await readModel.currentEvent(room);
 	const params = hasCursor ? [room, type, beforeId, safeLimit + 1] : [room, type, safeLimit + 1];
 	const page = await readModel.listHistoryBeforeId<HistoryMessageRow[]>(params, { hasCursor });
 	const rows = page.slice(Math.max(0, page.length - safeLimit));
@@ -78,6 +92,7 @@ export const fetchHistoryMessages = async (
 		messages: formatHistoryMessages(rows),
 		hasMore: page.length > safeLimit,
 		nextBeforeId: rows[0]?.id,
+		eventCursor,
 		nextAfterSeq: undefined
 	};
 };

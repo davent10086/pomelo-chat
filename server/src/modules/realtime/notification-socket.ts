@@ -4,9 +4,25 @@ import type { WebSocket } from 'ws';
 import { better_chat } from '../../infrastructure/redis';
 import { verifyTokenWithSession } from '../identity/public';
 import { updateContactPresence, presenceObservers } from '../social/public';
-import { NotificationUser } from './notification';
+import { NotificationUser, notificationInstance } from './notification';
 import { registerNotificationSocket, removeNotificationSocket } from './connections';
 import { registerSessionSocket, validateSessionSocket } from './session-sockets';
+// A previous gateway must never overwrite its replacement on heartbeat.
+const onlineIndex = 'pomelo:online-users';
+const indexLease = `
+	local now = tonumber(ARGV[3])
+	redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', now - 1)
+	redis.call('ZADD', KEYS[2], now + 30, ARGV[2])
+	redis.call('EXPIRE', KEYS[2], 60)`;
+export const renewPresence = async (username: string, lease: string, id?: string) => better_chat.eval(
+	`local lease = redis.call('GET', KEYS[1])
+	if not lease then return -1 end
+	if lease ~= ARGV[1] then return 0 end
+	if ARGV[2] ~= '' then ${indexLease} end
+	return redis.call('EXPIRE', KEYS[1], 30)`,
+	2, `presence:${username}`, onlineIndex, lease, id || '', (await better_chat.time())[0]
+);
+
 export const initUserNotification = async (ws: WebSocket, req: Request): Promise<void> => {
 	try {
 		const url = req.url!.split('?')[1];
@@ -33,16 +49,21 @@ export const initUserNotification = async (ws: WebSocket, req: Request): Promise
 			return;
 		}
 		registerSessionSocket(ws, curUsername, token, verifyTokenWithSession);
-		const presenceLease = crypto.randomUUID();
-		await better_chat.set(`presence:${curUsername}`, presenceLease, 'EX', 30);
+		const presenceLease = notificationInstance + ':' + crypto.randomUUID();
+		await better_chat.eval(`${indexLease}
+			return redis.call('SET', KEYS[1], ARGV[1], 'EX', 30)`,
+			2, `presence:${curUsername}`, onlineIndex, presenceLease, String(decoded.id), (await better_chat.time())[0]);
 		let present = true;
 		const heartbeat = setInterval(() => {
 			void validateSessionSocket(ws)
-				.then(valid =>
-					valid && present && ws.readyState === 1
-						? better_chat.set(`presence:${curUsername}`, presenceLease, 'EX', 30)
-						: undefined
-				)
+				.then(async valid => {
+					if (!valid || !present || ws.readyState !== 1) return;
+					const renewed = await renewPresence(curUsername, presenceLease, String(decoded.id));
+					if (present && ws.readyState === 1) {
+						if (renewed === -1) ws.close(1013, 'presence expired');
+						if (renewed === 0) ws.close(4004, 'presence replaced');
+					}
+				})
 				.catch(err => console.error('[auth] presence:', err));
 		}, 15000);
 		heartbeat.unref();
@@ -51,10 +72,10 @@ export const initUserNotification = async (ws: WebSocket, req: Request): Promise
 			clearInterval(heartbeat);
 			const removed = await better_chat
 				.eval(
-					"if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0",
-					1,
-					`presence:${curUsername}`,
-					presenceLease
+					"if redis.call('GET', KEYS[1]) == ARGV[1] then redis.call('ZREM', KEYS[2], ARGV[2]); return redis.call('DEL', KEYS[1]) end return 0",
+					2,
+					`presence:${curUsername}`, onlineIndex,
+					presenceLease, String(decoded.id)
 				)
 				.catch(err => console.error('[auth] presence cleanup:', err));
 			if (removed === 1) {

@@ -181,7 +181,13 @@ let server, limiterServer;
     const response = await fetch(`http://127.0.0.1:${limiterServer.address().port}/`, { headers: { 'X-Forwarded-For': `1.2.3.${index}, 9.9.9.9` } });
     assert.equal(response.status, index < 2 ? 200 : 429);
   }
-  await require("./review-fixes.cjs")({ Query, request, verify, chunk, token, actor: { id: inserted.insertId, username }, base });
+  const delivery = require('../../../server/src/modules/realtime/message-delivery');
+  await delivery.subscribeRoomFanout();
+  try {
+    await require("./review-fixes.cjs")({ Query, request, verify, chunk, token, actor: { id: inserted.insertId, username }, base });
+  } finally {
+    await delivery.stopMessageDelivery();
+  }
   console.log('[report-regressions] readiness, parser shapes, 403/session preservation, spoofed IPs, upload budgets, Redis failure, lease fencing, expiry, multipart 413, capability revocation/ranges and outbox recovery/retention passed');
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(async () => {
   await Promise.all([server, limiterServer].filter(Boolean).map(value => new Promise(resolve => { value.closeAllConnections(); value.close(resolve); })));

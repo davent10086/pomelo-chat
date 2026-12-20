@@ -30,7 +30,7 @@ import { parseSearchPage, escapeSearchTerm } from '../../shared/search-page';
 import { positiveId } from '../../shared/validation';
 import { onlineUsernames } from './presence';
 export const createFriendApplication = (dependencies: SocialEffects) => {
-	const { notifyUser: NotificationUser, isOnline } = dependencies;
+	const { notifyUser: NotificationUser } = dependencies;
 	interface FriendRow {
 		id: number;
 		user_id: number | string;
@@ -123,6 +123,7 @@ export const createFriendApplication = (dependencies: SocialEffects) => {
 		}
 		try {
 			const uuid = randomUUID();
+			const online = await onlineUsernames([sender.username, username.trim()]);
 			const outcome = await withTransaction(async query => {
 				const targetRows = await readModel.lockInviteeIdentity<
 					Array<{ id: number; username: string; avatar: string | null; name: string | null }>
@@ -147,7 +148,7 @@ export const createFriendApplication = (dependencies: SocialEffects) => {
 						user_id: target.id,
 						username: target.username,
 						avatar: target.avatar,
-						online_status: isOnline(target.username) ? 'online' : 'offline',
+						online_status: online.has(target.username) ? 'online' : 'offline',
 						remark: target.username,
 						group_id: senderGroup.id,
 						room: uuid
@@ -160,7 +161,7 @@ export const createFriendApplication = (dependencies: SocialEffects) => {
 						user_id: sender.id,
 						username: sender.username,
 						avatar: sender.avatar,
-						online_status: isOnline(sender.username) ? 'online' : 'offline',
+						online_status: online.has(sender.username) ? 'online' : 'offline',
 						remark: sender.name,
 						group_id: targetGroup.id,
 						room: uuid

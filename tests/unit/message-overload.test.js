@@ -24,7 +24,7 @@ test('a write waking a nearly-finished empty outbox scan is delivered without th
   const queued = [], delivered = [];
   queryModule.withTransaction = async fn => fn();
   repository.lockAvailableOutboxHead = async () => {
-    if (++reads === 8) { scanned(); await gate; return []; }
+    if (++reads === 1) { scanned(); await gate; return []; }
     return queued.length ? [{ message_id: queued.shift() }] : [];
   };
   repository.claimOutboxRows = async () => ({ affectedRows: 1 });
@@ -35,6 +35,7 @@ test('a write waking a nearly-finished empty outbox scan is delivered without th
     worker.start();
     const first = worker.flush();
     await captured;
+    assert.equal(reads, 1, "an idle queue needs only one SQL probe");
     queued.push(99);
     const wake = worker.flush();
     release();

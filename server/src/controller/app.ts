@@ -1,3 +1,4 @@
+import { servesChat, servesAssistant } from '../shared/process-role';
 /**
  * 用于启动 node 服务并处理相关路由
  */
@@ -116,13 +117,13 @@ const staticDownload: RequestHandler = (req, res, next) => {
 		next();
 	}
 };
-export const registerAppRoutes = (): void => {
+export const registerAppRoutes = (checkRuntime: () => string[] = () => []): void => {
 	if (routesRegistered) return;
 	routesRegistered = true;
 
 	app.use(securityHeaders);
 	app.get('/internal/metrics', messageMetricsHandler);
-	app.use('/uploads', staticDownload, authenticateUploadAccess, express.static(uploadRoot));
+	if (servesChat) app.use('/uploads', staticDownload, authenticateUploadAccess, express.static(uploadRoot));
 
 	/**
 	 * 处理 HTTP 请求体中的参数
@@ -142,19 +143,26 @@ export const registerAppRoutes = (): void => {
 	app.get('/api/chat/v1/ready', async (_req, res) => {
 		try {
 			await Promise.all([Query('SELECT 1'), better_chat.ping()]);
+			const failures = checkRuntime();
+			if (failures.length) {
+				res.status(503).json({ service: 'pomelo-chat', status: 'degraded', failures });
+				return;
+			}
 			res.setHeader('Cache-Control', 'no-store');
 			res.json({ service: 'pomelo-chat', status: 'ready' });
 		} catch {
 			res.status(503).json({ code: 1008, data: '', message: '依赖服务暂不可用' });
 		}
 	});
-	app.use('/api/chat/v1/auth', cors, authRouter());
-	app.use('/api/chat/v1/friend', cors, friendRouter());
-	app.use('/api/chat/v1/message', cors, messageRouter());
-	app.use('/api/chat/v1/group', cors, groupRouter());
-	app.use('/api/chat/v1/rtc', cors, rtcRouter());
-	app.use('/api/chat/v1/file', cors, fileRouter());
-	app.use('/api/chat/v1/assistant', cors, assistantRouter());
+	if (servesChat) {
+		app.use('/api/chat/v1/auth', cors, authRouter());
+		app.use('/api/chat/v1/friend', cors, friendRouter());
+		app.use('/api/chat/v1/message', cors, messageRouter());
+		app.use('/api/chat/v1/group', cors, groupRouter());
+		app.use('/api/chat/v1/rtc', cors, rtcRouter());
+		app.use('/api/chat/v1/file', cors, fileRouter());
+	}
+	if (servesAssistant) app.use('/api/chat/v1/assistant', cors, assistantRouter());
 	app.use('/api/chat/v1', (_req, res) => {
 		res.status(404).json({ code: 1007, data: '', message: '资源不存在' });
 	});

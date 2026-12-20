@@ -3,6 +3,9 @@
 ## 令牌桶额度校准
 
 ```powershell
+# 仅在隔离测试终端内为批量创建测试账号提高登录配额
+$env:AUTH_IP_RATE_LIMIT_MAX='100000'
+$env:AUTH_ACCOUNT_RATE_LIMIT_MAX='100000'
 $env:BENCH_INSTANCES='2'
 $env:CALIBRATION_PROFILES='steady,tune-100,tune-150,tune-200'
 $env:CALIBRATION_SECONDS='20'

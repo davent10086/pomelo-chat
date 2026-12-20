@@ -20,13 +20,15 @@ export const registerSessionSocket = (
 const alive = new WeakMap<WebSocket, boolean>();
 export const validateSessionSockets = async (batch: WebSocket[]): Promise<Set<WebSocket>> => {
 	const allowed = new Set<WebSocket>();
-	const standard = batch.filter(ws => sockets.get(ws)?.verify === verifyTokenWithSession);
+	const standard: WebSocket[] = [], custom: WebSocket[] = [];
+	for (const ws of batch)
+		(sockets.get(ws)?.verify === verifyTokenWithSession ? standard : custom).push(ws);
 	const results = await verifyTokensWithSessions(standard.map(ws => sockets.get(ws)!.token));
 	standard.forEach((ws, index) => {
 		if (results[index] && ws.readyState === 1) allowed.add(ws);
 		else if (ws.readyState < 2) ws.close(4001, 'session revoked');
 	});
-	await Promise.all(batch.filter(ws => !standard.includes(ws)).map(async ws => { if (await validateSessionSocket(ws)) allowed.add(ws); }));
+	await Promise.all(custom.map(async ws => { if (await validateSessionSocket(ws)) allowed.add(ws); }));
 	return allowed;
 };
 

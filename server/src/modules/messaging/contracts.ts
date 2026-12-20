@@ -77,6 +77,7 @@ export interface GroupMemberRow {
 }
 
 export interface HistoryMessageRow {
+	event_seq?: number;
 	recalled_at?: Date | string | null;
 	file_name?: string | null;
 	id: number;
@@ -143,15 +144,21 @@ export interface OutboundMessage {
 	created_at?: string;
 }
 
+export interface ResyncFrame {
+	name: 'resync';
+	fromSeq: number;
+}
+
 export interface FanoutPayload {
 	instanceId: string;
 	room: string;
-	message: OutboundMessage | ReadReceiptFrame | MessageUpdatedFrame;
+	message: OutboundMessage | ReadReceiptFrame | MessageUpdatedFrame | ResyncFrame;
 	persistedAt?: number;
 }
 
 /** A handler must check again after awaited work, before starting a side effect. */
 export interface OutboxDeliveryContext {
+	recoverFromHistory?: boolean;
 	signal: AbortSignal;
 	checkActive(): void;
 	assertLease(): Promise<void>;

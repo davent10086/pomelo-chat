@@ -1,0 +1,24 @@
+services:
+  server:
+    environment:
+      POMELO_ROLE: gateway
+  worker:
+    extends: {file: docker-compose.yml, service: server}
+    environment:
+      POMELO_ROLE: worker
+      DB_AUTO_MIGRATE: "false"
+    depends_on:
+      server: {condition: service_healthy}
+  assistant:
+    extends: {file: docker-compose.yml, service: server}
+    environment:
+      POMELO_ROLE: assistant
+      DB_AUTO_MIGRATE: "false"
+    depends_on:
+      server: {condition: service_healthy}
+  web:
+    volumes:
+      - ./deploy/assistant.conf:/etc/nginx/pomelo.d/assistant.conf:ro
+    depends_on:
+      assistant: {condition: service_started}
+      worker: {condition: service_started}

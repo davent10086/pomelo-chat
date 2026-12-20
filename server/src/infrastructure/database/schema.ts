@@ -252,7 +252,13 @@ export const initialSchema = [
 	messageAttachmentTableSQL(),
 	messageOutboxTableSQL(),
 	`CREATE TABLE IF NOT EXISTS message_recall_outbox (
-	 message_id INT NOT NULL PRIMARY KEY, FOREIGN KEY(message_id) REFERENCES message(id) ON DELETE CASCADE
+	 message_id INT NOT NULL PRIMARY KEY,
+	 claim_token VARCHAR(64) NULL,
+	 lease_until DATETIME NULL,
+	 attempts INT UNSIGNED NOT NULL DEFAULT 0,
+	 next_attempt_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	 INDEX idx_recall_outbox_due (next_attempt_at, message_id),
+	 FOREIGN KEY(message_id) REFERENCES message(id) ON DELETE CASCADE
 	) ENGINE=InnoDB`,
 	assistantMemoryTableSQL(),
 	assistantTaskTableSQL(),

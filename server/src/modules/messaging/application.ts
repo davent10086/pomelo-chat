@@ -4,6 +4,7 @@ export interface GetHistoryInput {
 	beforeId?: unknown;
 	limit?: unknown;
 	afterSeq?: unknown;
+	afterEvent?: unknown;
 }
 export interface MarkReadInput {
 	room?: unknown;
@@ -17,7 +18,7 @@ import { CommonStatus } from '../../shared/status';
 import { authorizeChatRoom } from './permissions';
 import { fetchHistoryMessages, markRoomRead } from './queries';
 import { HISTORY_PAGE_SIZE, isChatType, type ChatListItem } from './contracts';
-import { findForwardSource, lockRecallSource, retractMessage } from './repository';
+import { lockConversationSequence, findForwardSource, lockRecallSource, retractMessage } from './repository';
 import { withTransaction } from '../../infrastructure/database-query';
 import { sendConfirmedTextMessage } from './writes';
 import { MessageOverloadError } from '../../shared/overload';
@@ -45,6 +46,7 @@ export const recallMessage = async (actor: Actor, input: Record<string, unknown>
 	try {
 		if (!await authorizeChatRoom(actor.id, room, type)) return failure(CommonStatus.UNAUTHORIZED);
 		return await withTransaction(async query => {
+			await lockConversationSequence([room], query);
 			const [source] = await lockRecallSource(id, query);
 			if (!source || Number(source.sender_id) !== Number(actor.id) || source.room !== room || source.type !== type) return failure(CommonStatus.UNAUTHORIZED);
 			if (source.recalled_at) return success();
@@ -77,6 +79,7 @@ export const getHistory = async (actor: Actor, parameters: GetHistoryInput): Pro
 		typeof parameters.type === 'string' && isChatType(parameters.type) ? parameters.type : null;
 	const beforeId = parameters.beforeId ? Number(parameters.beforeId) : undefined;
 	const limit = parameters.limit ? Number(parameters.limit) : HISTORY_PAGE_SIZE;
+	const afterEvent = parameters.afterEvent !== undefined ? Number(parameters.afterEvent) : undefined;
 	const afterSeq = parameters.afterSeq !== undefined ? Number(parameters.afterSeq) : undefined;
 	if (
 		!room ||
@@ -84,18 +87,21 @@ export const getHistory = async (actor: Actor, parameters: GetHistoryInput): Pro
 		!Number.isSafeInteger(limit) ||
 		limit < 1 ||
 		(beforeId !== undefined && (!Number.isSafeInteger(beforeId) || beforeId < 1)) ||
+		(afterEvent !== undefined && (!Number.isSafeInteger(afterEvent) || afterEvent < 0 ||
+			afterSeq !== undefined || beforeId !== undefined)) ||
 		(afterSeq !== undefined && (!Number.isSafeInteger(afterSeq) || afterSeq < 0))
 	)
 		return failure(CommonStatus.PARAM_ERR);
 	try {
-		const result = await fetchHistoryMessages(actor.id, room, type, beforeId, limit, afterSeq);
+		const result = await fetchHistoryMessages(actor.id, room, type, beforeId, limit, afterSeq, afterEvent);
 		if (!result) return failure(CommonStatus.UNAUTHORIZED);
 		return success({
 			messages: result.messages,
 			peerReadSeq: result.peerReadSeq,
 			hasMore: result.hasMore,
-			nextBeforeId: result.nextBeforeId
-			, nextAfterSeq: result.nextAfterSeq
+			eventCursor: result.eventCursor,
+			nextBeforeId: result.nextBeforeId,
+			nextAfterSeq: result.nextAfterSeq
 		});
 	} catch (err: unknown) {
 		const message = err instanceof Error ? err.message : String(err);

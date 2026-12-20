@@ -12,7 +12,6 @@ import * as files from './modules/files/application';
 import { createRtcCalls, createRtcApplication, revokeCallMedia } from './modules/rtc/public';
 import {
 	NotificationUser,
-	getNotificationSocket,
 	notifySessionChanged
 } from './modules/realtime/public';
 import { publishReadReceipt } from './modules/realtime/public';
@@ -35,7 +34,6 @@ export const identity = createIdentityApplication({
 });
 const socialEffects = {
 	notifyUser: NotificationUser,
-	isOnline: (username: string) => !!getNotificationSocket(username),
 	initializeGroupMessage
 };
 export const social = {

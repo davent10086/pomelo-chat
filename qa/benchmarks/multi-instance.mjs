@@ -156,7 +156,7 @@ try {
     assert(recipients.every(peer => !peer.seen.has(after.id)), 'Revoked recipient received content');
     await api(1, 'message/chat_list', pair.receiverAuth); // login remains valid
     const denied = await fetch(`${backend.instances[1].base}/api/chat/v1/message/history?room=${room}&type=private`, { headers: { Authorization: `Bearer ${pair.receiverAuth.token}` } });
-    assert.equal(denied.status, 401);
+    assert.equal(denied.status, 403);
     await closePeer(sender);
     return { localBlocked: true, remoteBlocked: true, loginStillValid: true };
   });
@@ -183,6 +183,16 @@ try {
     await expect(pages[0].locator('[data-message-index]').filter({ hasText: content }).getByRole('status', { name: '对方已读', exact: true })).toBeVisible();
     await pages[0].reload(); await pages[0].locator(`[id="chatList_${room}"]`).click();
     await expect(pages[0].locator('[data-message-index]').filter({ hasText: content }).getByRole('status', { name: '对方已读', exact: true })).toBeVisible();
+    await check('notification reconnect refreshes browser state and readiness', async () => {
+      const status = async () => (await fetch(backend.instances[1].base + '/api/chat/v1/ready')).status;
+      await backend.controlInstance(1, { type: 'benchmark:pause-notifications' });
+      await wait(async () => await status() === 503, 'notification outage was not detected');
+      const refreshed = pages[1].waitForResponse(r => r.url().includes('/rtc/current') && r.status() === 200);
+      await backend.controlInstance(1, { type: 'benchmark:resume-notifications' });
+      await refreshed;
+      await wait(async () => await status() === 200, 'gateway did not recover');
+      return { refreshed: true };
+    });
     await check('subscriber disconnect/resubscribe triggers real browser compensation', async () => {
       // Pause only the two test fanout subscriptions; Redis and other applications remain running.
       await backend.controlInstance(1, { type: 'benchmark:pause-worker' });

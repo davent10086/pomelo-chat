@@ -10,24 +10,32 @@ const WebSocket = serverRequire('ws');
 
 test('real TCP delay, lost ACK, reconnect, idempotent retry and backend restart preserve messages', { timeout: 60000 }, async () => {
 	assert.ok(process.env.TEST_REDIS_KEY_PREFIX, 'use isolated integration runner');
-	let child, backendPort, dropDownstream = false;
+	let current, backendPort, dropDownstream = false;
 	const connections = new Set(), clients = new Set();
-	const start = async () => {
-		child = spawn(process.execPath, ['-e', `const {server,stopServer}=require('./dist/index.js'); server.once('listening',()=>process.send({port:server.address().port})); process.on('message',async()=>{await stopServer();process.disconnect();});`],
-			{ cwd: serverRoot, env: { ...process.env, PORT: '0', REQUEST_LOGS: 'false' }, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe', 'ipc'] });
+	const processes = new Set();
+	const launch = async (role = 'all') => {
+		const child = spawn(process.execPath, ['-e', `const {server,stopServer}=require('./dist/index.js'); server.once('listening',()=>process.send({port:server.address().port})); process.on('message',async()=>{await stopServer();process.disconnect();});`],
+			{ cwd: serverRoot, env: { ...process.env, POMELO_ROLE: role, DB_AUTO_MIGRATE: role === 'all' ? 'true' : 'false', PORT: '0', REQUEST_LOGS: 'false' }, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe', 'ipc'] });
+		processes.add(child);
 		let errors = ''; child.stderr.on('data', bytes => { errors = (errors + bytes).slice(-2000); });
-		backendPort = await new Promise((resolve, reject) => {
+		const port = await new Promise((resolve, reject) => {
 			const timer = setTimeout(() => reject(new Error(`startup timeout: ${errors}`)), 15000);
 			child.once('message', value => { clearTimeout(timer); resolve(value.port); });
 			child.once('exit', code => { clearTimeout(timer); reject(new Error(`backend exited ${code}: ${errors}`)); });
 			child.once('error', reject);
 		});
+		return { child, port, url: 'http://127.0.0.1:' + port + '/api/chat/v1' };
 	};
-	const stop = async () => {
+	const start = async role => {
+		const service = await launch(role);
+		current = service.child;
+		backendPort = service.port;
+	};
+	const stop = async (child = current) => {
 		if (!child || child.exitCode !== null) return;
 		const done = new Promise(resolve => child.once('exit', resolve)); child.send('stop');
 		const timer = setTimeout(() => void stopTree(child), 5000);
-		await done; clearTimeout(timer);
+		await done; clearTimeout(timer); processes.delete(child);
 	};
 	// Delay real bytes in both directions. The proxy never fabricates API or WS frames.
 	const proxy = net.createServer(client => {
@@ -94,12 +102,37 @@ test('real TCP delay, lost ACK, reconnect, idempotent retry and backend restart 
 		const history = await http(`message/history?room=${room}&type=private&afterSeq=0`, undefined, b.token, 'GET');
 		assert.equal(history.messages.filter(m => m.client_msg_id === original.clientMsgId).length, 1);
 		assert.equal(history.messages.find(m => m.id === saved.id).content, original.content);
+		await stop();
+		await start('gateway');
+		const [worker, assistant] = await Promise.all([launch('worker'), launch('assistant')]);
+		const headers = { Authorization: 'Bearer ' + a.token };
+		for (const url of [base, worker.url, assistant.url])
+			assert.equal((await fetch(url + '/ready')).status, 200);
+		assert.equal((await fetch(base + '/assistant/tasks', { headers })).status, 404);
+		assert.equal((await fetch(worker.url + '/message/chat_list', { headers })).status, 404);
+		assert.equal((await fetch(assistant.url + '/assistant/tasks', { headers })).status, 200);
+		assert.equal((await fetch(assistant.url + '/message/chat_list', { headers })).status, 404);
+		await stop(assistant.child);
+		const sender = await connect(a), recipient = await connect(b);
+		const splitSend = async restart => {
+			const clientMsgId = randomUUID();
+			const received = waitFrame(recipient, frame => frame.client_msg_id === clientMsgId);
+			const accepted = waitFrame(sender, frame => frame.name === 'ack' && frame.client_msg_id === clientMsgId);
+			sender.send(JSON.stringify({ ...original, clientMsgId }));
+			const ack = await accepted;
+			if (restart) await launch('worker');
+			assert.equal((await received).id, ack.id);
+		};
+		await splitSend(false);
+		await stop(worker.child);
+		await splitSend(true);
+		console.log('[network-faults] independent gateway, assistant and worker restart passed');
 		console.log('[network-faults] 60ms per TCP relay, downstream loss, reconnect/replay, database persistence and compiled backend restart passed; localhost fault injection, not public WAN');
 	} finally {
 		for (const ws of clients) ws.terminate();
 		for (const socket of connections) socket.destroy();
 		await new Promise(resolve => proxy.close(resolve));
-		await stop();
+		await Promise.all([...processes].map(child => stop(child)));
 	}
 });
 

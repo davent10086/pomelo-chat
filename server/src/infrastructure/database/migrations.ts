@@ -1,4 +1,5 @@
 import type * as mysql from 'mysql2';
+import { versionedSchema } from './versioned-schema';
 import { initialSchema } from './schema';
 
 /** Each run owns one connection and holds the migration lock through all repairs. */
@@ -43,6 +44,17 @@ export const initializeDatabase = async (
 
 	const recordMigration = async (name: string): Promise<void> => {
 		await runSql('INSERT INTO schema_migrations (id) VALUES (?)', [name]);
+	};
+
+	const stepIds = new Set<string>();
+	const applySteps = async (steps: ReadonlyArray<readonly [string, string]>) => {
+		for (const [id, sql] of steps) {
+			if (stepIds.has(id)) throw new Error('Duplicate migration id: ' + id);
+			stepIds.add(id);
+			if (await isMigrationApplied(id)) continue;
+			await runMigrationSql(id, sql);
+			await recordMigration(id);
+		}
 	};
 
 	const repairSystemData = async (): Promise<void> => {
@@ -101,6 +113,11 @@ export const initializeDatabase = async (
 			['outbox_claim_token', 'ALTER TABLE message_outbox ADD COLUMN claim_token VARCHAR(36) NULL'],
 			['outbox_lease_until', 'ALTER TABLE message_outbox ADD COLUMN lease_until DATETIME NULL'],
 			['outbox_failed_at', 'ALTER TABLE message_outbox ADD COLUMN failed_at DATETIME NULL'],
+			['recall_outbox_claim_token', 'ALTER TABLE message_recall_outbox ADD COLUMN claim_token VARCHAR(64) NULL'],
+			['recall_outbox_lease_until', 'ALTER TABLE message_recall_outbox ADD COLUMN lease_until DATETIME NULL'],
+			['recall_outbox_attempts', 'ALTER TABLE message_recall_outbox ADD COLUMN attempts INT UNSIGNED NOT NULL DEFAULT 0'],
+			['recall_outbox_next_attempt_at', 'ALTER TABLE message_recall_outbox ADD COLUMN next_attempt_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP'],
+			['recall_outbox_due_index', 'ALTER TABLE message_recall_outbox ADD INDEX idx_recall_outbox_due (next_attempt_at, message_id)'],
 			[
 				'message_add_conversation_id',
 				'ALTER TABLE message ADD COLUMN conversation_id INT(11) NULL AFTER id'
@@ -175,11 +192,7 @@ export const initializeDatabase = async (
 				'ALTER TABLE assistant_memory ADD UNIQUE KEY uniq_assistant_memory_action (user_id, confirmation_id)'
 			]
 		];
-		for (const [name, sql] of migrations) {
-			if (await isMigrationApplied(name)) continue;
-			await runMigrationSql(name, sql);
-			await recordMigration(name);
-		}
+		await applySteps(migrations);
 
 		const fileMetadataMigration = 'file_metadata_owner_hash_unique';
 		if (!(await isMigrationApplied(fileMetadataMigration))) {
@@ -223,11 +236,7 @@ export const initializeDatabase = async (
 				 WHERE m.conversation_id IS NULL OR m.room_seq = 0`
 			]
 		];
-		for (const [name, sql] of backfills) {
-			if (await isMigrationApplied(name)) continue;
-			await runMigrationSql(name, sql);
-			await recordMigration(name);
-		}
+		await applySteps(backfills);
 	};
 
 	const migrateOutboxRoomIndex = async (): Promise<void> => {
@@ -256,7 +265,8 @@ export const initializeDatabase = async (
 		await backfillCompatibilityData();
 		await repairSystemData();
 		await migrateOutboxRoomIndex();
-		await runMigrationSql('message_recalled_at', 'ALTER TABLE message ADD COLUMN recalled_at DATETIME NULL');
+		// Both new and upgraded databases run the same ordered changes after the legacy baseline.
+		await applySteps(versionedSchema);
 		// eslint-disable-next-line no-console
 		console.log('MySQL 数据表初始化/迁移完成');
 	} catch (caught: unknown) {

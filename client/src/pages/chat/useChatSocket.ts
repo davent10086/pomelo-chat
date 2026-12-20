@@ -1,3 +1,4 @@
+import { createHistorySync, type HistoryPage } from './history-sync';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { IConnectParams } from './type';
@@ -21,6 +22,17 @@ export const useChatSocket = ({ onError }: UseChatSocketOptions) => {
 	const currentParams = useRef<IConnectParams>();
 	const generation = useRef(0);
 	const lastSequence = useRef(0);
+	const eventCursor = useRef<number>();
+	// A recall mutates a row without advancing room_seq. Full resync must
+	// include the oldest cached row, including pages loaded by scrolling.
+	const oldestSequence = useRef(Infinity);
+	const rememberPage = useCallback((page: IMessageItem[]) => {
+		for (const item of page) {
+			const seq = Number(item.room_seq);
+			if (Number.isSafeInteger(seq) && seq > 0)
+				oldestSequence.current = Math.min(oldestSequence.current, seq);
+		}
+	}, []);
 	const queue = useRef<SendQueue>();
 	const syncController = useRef<AbortController>();
 	const [synchronized, setSynchronized] = useState(false);
@@ -49,6 +61,8 @@ export const useChatSocket = ({ onError }: UseChatSocketOptions) => {
 
 	const resetMessages = useCallback(() => {
 		lastSequence.current = 0;
+		eventCursor.current = undefined;
+		oldestSequence.current = Infinity;
 		setPeerRead({ room: '', sequence: 0 });
 		setHistoryMsg([]);
 		setNewMessage([]);
@@ -110,62 +124,38 @@ export const useChatSocket = ({ onError }: UseChatSocketOptions) => {
 				},
 				onError
 			});
-			let syncing = false;
-			let recoveryCursor: number | undefined;
-			const catchUp = async (since: number) => {
-				if (since < 0 || epoch !== generation.current) return;
-				recoveryCursor = Math.min(recoveryCursor ?? since, since);
-				if (syncing) return;
-				syncing = true;
-				setSynchronized(false);
-				try {
-					while (recoveryCursor !== undefined && epoch === generation.current) {
-						const start: number = recoveryCursor;
-						let cursor = start;
-						while (epoch === generation.current) {
-							const res = await request.get<{ messages: IMessageItem[]; hasMore: boolean }>(
-								'/message/history',
-								{
-									signal: controller.signal,
-									params: {
-										room: connectParams.room,
-										type: connectParams.type,
-										afterSeq: cursor,
-										limit: 80
-									}
-								}
-							);
-							if (epoch !== generation.current) return;
-							const missing = res.data.data.messages.map(m => ({ ...m, status: 'sent' as const }));
-							setHistoryMsg(previous => mergeMessages(previous, missing));
-							void queue.current?.acknowledge(missing);
-							setNewMessage(previous =>
-								previous.filter(
-									item =>
-										!missing.some(
-											m =>
-												(m.id && m.id === item.id) ||
-												(m.client_msg_id && m.client_msg_id === item.clientMsgId)
-										)
-								)
-							);
-							lastSequence.current = Math.max(
-								lastSequence.current,
-								...missing.map(m => Number(m.room_seq || 0))
-							);
-							if (!missing.length || !res.data.data.hasMore) break;
-							const next = Number(missing[missing.length - 1].room_seq);
-							if (next <= cursor) throw new Error('History cursor did not advance');
-							cursor = next;
-						}
-						if (recoveryCursor === start) recoveryCursor = undefined;
-					}
-				} catch {
-					if (epoch === generation.current) onError('补齐消息失败，请重新连接');
-				} finally {
-					syncing = false;
-					if (epoch === generation.current && recoveryCursor === undefined) setSynchronized(true);
+			const applyPage = (page: HistoryPage) => {
+				receiveReadCursor(page.peerReadSeq);
+				if (page.eventCursor !== undefined)
+					eventCursor.current = Math.max(eventCursor.current ?? 0, page.eventCursor);
+				const batch = page.messages.map(item => ({ ...item, status: 'sent' as const }));
+				if (!batch.length) return;
+				rememberPage(batch);
+				setHistoryMsg(previous => mergeMessages(previous, batch));
+				void queue.current?.acknowledge(batch);
+				setNewMessage(previous => previous.filter(item => !batch.some(m =>
+					(m.id && m.id === item.id) ||
+					(m.client_msg_id && m.client_msg_id === item.clientMsgId && String(m.sender_id) === String(item.sender_id))
+				)));
+				lastSequence.current = Math.max(lastSequence.current, ...batch.map(m => Number(m.room_seq || 0)));
+			};
+			const sync = createHistorySync({
+				signal: controller.signal,
+				ready: setSynchronized,
+				onRetry: () => onError('补齐消息失败，正在重试'),
+				apply: applyPage,
+				pull: async (key, after) => {
+					const res = await request.get<HistoryPage>('/message/history', {
+						signal: controller.signal,
+						params: { room: connectParams.room, type: connectParams.type, [key]: after, limit: 80 }
+					});
+					if (res.data.code !== 200) throw new Error('History unavailable');
+					return res.data.data;
 				}
+			});
+			const observeEvent = (item: IMessageItem) => {
+				if (eventCursor.current !== undefined && item.event_seq === eventCursor.current + 1)
+					eventCursor.current++;
 			};
 			ws.onMessage = async event => {
 				if (epoch !== generation.current) return;
@@ -177,6 +167,7 @@ export const useChatSocket = ({ onError }: UseChatSocketOptions) => {
 							messages?: IMessageItem[];
 							hasMore?: boolean;
 							nextBeforeId?: number;
+							eventCursor?: number;
 							fromSeq?: number;
 							client_msg_id?: string;
 							id?: number;
@@ -192,11 +183,13 @@ export const useChatSocket = ({ onError }: UseChatSocketOptions) => {
 					  }
 				>(event.data, []);
 				if (Array.isArray(message)) {
+					rememberPage(message);
 					setHistoryMsg(message.map(item => ({ ...item, status: 'sent' })));
 					return;
 				}
 				if (message && typeof message === 'object' && 'name' in message) {
 					if (message.name === 'message_updated' && typeof message.message === 'object' && message.message?.room === connectParams.room) {
+						observeEvent(message.message);
 						const updated = { ...message.message, status: 'sent' as const };
 						setHistoryMsg(previous => mergeMessages(previous, [updated]));
 						setNewMessage(previous => mergeMessages(previous, [updated]));
@@ -212,31 +205,18 @@ export const useChatSocket = ({ onError }: UseChatSocketOptions) => {
 						return;
 					}
 					if (message.name === 'history') {
-						receiveReadCursor(message.peerReadSeq);
 						const since = lastSequence.current;
-						const batch = (message.messages || []).map(item => ({
-							...item,
-							status: 'sent' as const
-						}));
-						setHistoryMsg(previous => mergeMessages(previous, batch));
-						setNewMessage(previous =>
-							previous.filter(
-								item =>
-									!batch.some(
-										m =>
-											(m.id && m.id === item.id) ||
-											(m.client_msg_id && m.client_msg_id === item.clientMsgId)
-									)
-							)
-						);
-						lastSequence.current = Math.max(
-							lastSequence.current,
-							...batch.map(m => Number(m.room_seq || 0))
-						);
-						if (since > 0) await catchUp(since);
+						const previousEvent = eventCursor.current;
+						// Never replace a pre-disconnect cursor with a newer snapshot.
+						if (previousEvent === undefined && Number.isSafeInteger(message.eventCursor))
+							eventCursor.current = message.eventCursor;
+						applyPage({ messages: message.messages || [], hasMore: false, peerReadSeq: message.peerReadSeq });
+						if (previousEvent !== undefined && message.eventCursor !== undefined)
+							void sync.request('afterEvent', previousEvent);
+						else if (since > 0)
+							void sync.request('afterSeq', Math.min(since, oldestSequence.current - 1));
+						await sync.resume();
 						if (epoch !== generation.current) return;
-						if (!since) setSynchronized(true);
-						void queue.current?.acknowledge(batch);
 						void queue.current?.recover();
 						if (epoch !== generation.current) return;
 						setHistoryCursor(message.nextBeforeId);
@@ -244,21 +224,15 @@ export const useChatSocket = ({ onError }: UseChatSocketOptions) => {
 						return;
 					}
 					if (message.name === 'resync') {
-						if (connectParams.type === 'private') {
-							try {
-								const result = await request.get<{ peerReadSeq: number }>('/message/history', {
-									params: { room: connectParams.room, type: connectParams.type, limit: 1 },
-									signal: controller.signal
-								});
-								if (result.data.code === 200) receiveReadCursor(result.data.data.peerReadSeq);
-							} catch {
-								/* Reconnect history will restore the persisted cursor. */
-							}
-						}
-						await catchUp(Number.isSafeInteger(message.fromSeq) && Number(message.fromSeq) >= 0 ? Math.min(Number(message.fromSeq), lastSequence.current) : recoveryCursor ?? lastSequence.current);
+						if (Number.isSafeInteger(message.fromSeq) && Number(message.fromSeq) >= 0)
+							await sync.request('afterSeq', Math.min(Number(message.fromSeq), lastSequence.current));
+						else if (eventCursor.current !== undefined)
+							await sync.request('afterEvent', eventCursor.current);
+						else await sync.request('afterSeq', Math.min(oldestSequence.current - 1, lastSequence.current));
 						return;
 					}
 					if (message.name === 'ack' && message.client_msg_id) {
+						if (message.room_seq) oldestSequence.current = Math.min(oldestSequence.current, message.room_seq);
 						void queue.current?.acknowledge([
 							{ client_msg_id: message.client_msg_id, sender_id: Number(connectParams.sender_id) }
 						]);
@@ -297,17 +271,21 @@ export const useChatSocket = ({ onError }: UseChatSocketOptions) => {
 				const receipt = (message as IMessageItem & { receipt?: string }).receipt;
 				if (typeof receipt === 'string' && /^[a-f0-9]{32}$/.test(receipt))
 					ws.send(JSON.stringify({ name: 'delivery_ack', receipt }));
+				observeEvent(incoming);
+				rememberPage([incoming]);
 				const previousSequence = lastSequence.current;
 				if (Number(incoming.room_seq) > previousSequence + 1)
-					void catchUp(previousSequence);
+					void sync.request('afterSeq', previousSequence);
 				lastSequence.current = Math.max(lastSequence.current, Number(incoming.room_seq || 0));
 				void queue.current?.acknowledge([incoming]);
 				setNewMessage(previous => mergeMessages(previous, [{ ...incoming, status: 'sent' }]));
 			};
 			ws.onClose = () => {
+				sync.disconnect();
 				if (epoch === generation.current) {
 					setSynchronized(false);
 					// Mutable message state is reloaded after an offline interval.
+					oldestSequence.current = Infinity;
 					setHistoryMsg([]);
 					setNewMessage(previous => previous.filter(item => item.status !== 'sent'));
 					queue.current?.disconnected();
@@ -322,7 +300,7 @@ export const useChatSocket = ({ onError }: UseChatSocketOptions) => {
 			ws.connect();
 			socket.current = ws;
 		},
-		[closeSocket, onError]
+		[closeSocket, onError, rememberPage]
 	);
 
 	useEffect(() => {
@@ -382,6 +360,7 @@ export const useChatSocket = ({ onError }: UseChatSocketOptions) => {
 			});
 			if (epoch !== generation.current) return;
 			if (response.data.code !== 200) throw new Error('History unavailable');
+			rememberPage(response.data.data.messages);
 			setHistoryMsg(previous => mergeMessages(previous, response.data.data.messages));
 			setHistoryCursor(response.data.data.nextBeforeId);
 			setHasMoreHistory(response.data.data.hasMore);
@@ -393,7 +372,7 @@ export const useChatSocket = ({ onError }: UseChatSocketOptions) => {
 				setHistoryLoading(false);
 			}
 		}
-	}, [historyCursor, hasMoreHistory, onError]);
+	}, [historyCursor, hasMoreHistory, onError, rememberPage]);
 	return {
 		peerRead,
 		retry,

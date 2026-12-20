@@ -4,6 +4,7 @@ import { closeRevokedSockets } from './session-sockets';
 const redisKeyPrefix = process.env.REDIS_KEY_PREFIX || '';
 const SESSION_CHANNEL = `${redisKeyPrefix}pomelo:session:changed`;
 let sessionSubscriber: Redis | undefined;
+export const sessionReady = () => sessionSubscriber?.status === 'ready';
 const onRedisEnd = () => sessionSubscriber?.disconnect();
 export const startSessionSubscription = async () => {
 	if (sessionSubscriber) return;

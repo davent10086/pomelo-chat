@@ -49,13 +49,13 @@ const { flushMessageOutbox } = require("../../../server/src/modules/messaging/ou
 const { rtcCalls } = require("../../../server/src/composition");
 const { createCall, getCall, transitionCall } = rtcCalls;
 const WebSocket = serverRequire('ws');
-const { startBackgroundServices, stopBackgroundServices } = require("../../../server/src/runtime");
+const { startBackgroundServices, stopBackgroundServices, runtimeFailures } = require("../../../server/src/runtime");
 net.Socket.prototype.connect = originalConnect;
 assert.equal(importConnections, 0, 'imports must not open Redis or background sockets');
 assert.equal(activeTimers.size, 0, 'imports must not start periodic work');
 const server = http.createServer(app);
 serverRequire('express-ws')(app, server);
-registerAppRoutes();
+registerAppRoutes(runtimeFailures);
 const sockets = [];
 const uploadedDirs = [];
 let base;
@@ -104,15 +104,23 @@ const send = async (
 (async () => {
 	await initDatabase();
 	await initDatabase();
+	const legacyKey = 'pomelo:message:fanout-sequence:legacy';
+	await better_chat.set(legacyKey, '8');
 	const initialEndListeners = better_chat.listenerCount('end');
 	await Promise.all([startBackgroundServices(), startBackgroundServices()]);
-	assert.equal(activeTimers.size, 8, 'exactly one session, call, outbox, recall, pressure, receipt, upload and retention timer');
+	assert.equal(activeTimers.size, 9, 'exactly one session, call, outbox, recall, pressure, receipt, upload, health and retention timer');
+	assert.deepEqual(runtimeFailures(), []);
+	const { expireLegacyFences } = require('../../../server/src/modules/realtime/fanout-publisher');
+	for (let page = 0; page < 50 && await better_chat.ttl(legacyKey) === -1; page++) await expireLegacyFences();
+	assert.ok(await better_chat.ttl(legacyKey) > 60);
+	assert.equal(await better_chat.get(legacyKey), '8');
 	assert.equal(better_chat.listenerCount('end'), initialEndListeners + 3);
 	await Promise.all([stopBackgroundServices(), stopBackgroundServices()]);
 	assert.equal(activeTimers.size, 0, 'shutdown removes every periodic worker');
+	assert.ok(runtimeFailures().length);
 	assert.equal(better_chat.listenerCount('end'), initialEndListeners, 'shutdown removes subscription listeners');
 	await startBackgroundServices();
-	assert.equal(activeTimers.size, 8, 'runtime can restart without duplicate workers');
+	assert.equal(activeTimers.size, 9, 'runtime can restart without duplicate workers');
 	server.listen(0, '127.0.0.1');
 	await once(server, 'listening');
 	base = `http://127.0.0.1:${server.address().port}`;
@@ -152,6 +160,7 @@ const send = async (
 		['race_' + stamp + '%']
 	);
 	assert.equal(orphan.length, 0);
+	await better_chat.set(`presence:${b.username}`, 'remote:connection', 'EX', 30);
 	assert.equal(
 		(await request('/friend/add_friend', { id: b.id, username: b.username }, a.token)).code,
 		200
@@ -159,6 +168,8 @@ const send = async (
 	const friend = (
 		await Query('SELECT * FROM friend WHERE owner_id = ? AND user_id = ?', [a.id, b.id])
 	)[0];
+	assert.equal(friend.online_status, 'online', 'friend creation observes another instance');
+	await better_chat.del(`presence:${b.username}`);
 	const room = friend.room;
 	await request('/friend/create_group', { name: 'moved' }, a.token);
 	const groups = await Query('SELECT id FROM friend_group WHERE user_id = ? ORDER BY id DESC', [
@@ -198,7 +209,23 @@ const send = async (
 		`${wsBase}/message/connect_chat?room=${group.room}&id=${a.id}&type=group`,
 		a.token
 	);
-	assert.equal((await send(groupWs, 'second group message')).room_seq, 2);
+	const secondGroup = await send(groupWs, 'second group message');
+	assert.equal(secondGroup.room_seq, 2);
+	const groupHistory = '/message/history?type=group&room=' + group.room;
+	const snapshot = (await request(groupHistory, undefined, b.token)).data;
+	assert.equal(snapshot.eventCursor, 2);
+	const later = await send(groupWs, 'newer message');
+	assert.equal((await request('/message/recall', { messageId: secondGroup.id, type: 'group', room: group.room }, a.token)).code, 200);
+	const changes = async cursor => (await request(groupHistory + '&limit=1&afterEvent=' + cursor, undefined, b.token)).data;
+	const created = await changes(snapshot.eventCursor);
+	assert.equal(created.messages[0].id, later.id);
+	assert.equal(created.hasMore, true);
+	const changed = await changes(created.eventCursor);
+	assert.equal(changed.messages[0].id, secondGroup.id);
+	assert.equal(changed.messages[0].recalled, true);
+	assert.equal(changed.messages[0].room_seq, 2);
+	assert.equal(changed.eventCursor, 4);
+	assert.deepEqual((await changes(changed.eventCursor)).messages, []);
 	const connect = user =>
 		frameSocket(
 			`${wsBase}/message/connect_chat?room=${room}&id=${user.id}&type=private`,
@@ -349,7 +376,8 @@ const send = async (
     assert.ok(targetContext.data.hasAfter);
     assert.equal((await request(`/message/context?room=${room}&type=private&messageId=${first.id}`, undefined, outsider.token)).status, 404);
     assert.equal((await request(`/message/context?room=${group.room}&type=group&messageId=${first.id}`, undefined, a.token)).status, 404);
-    assert.equal((await request(`/message/search?room=${group.room}&type=group&query=second`, undefined, b.token)).data.messages.length, 1);
+    assert.equal((await request(`/message/search?room=${group.room}&type=group&query=second`, undefined, b.token)).data.messages.length, 0, 'recalled content is no longer searchable');
+    assert.equal((await request(`/message/search?room=${group.room}&type=group&query=newer`, undefined, b.token)).data.messages.length, 1);
     assert.equal((await request(`/message/search?room=${group.room}&type=group&query=second`, undefined, outsider.token)).status, 404);
     await Query('UPDATE message SET created_at = TIMESTAMPADD(SECOND, TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), NOW()) - 28800, ?) WHERE id = ?', ['2026-10-01 23:59:59', literal.id]);
     assert.equal((await searchGet({ query: '搜索字面', since: '2026-10-01', until: '2026-10-01' })).data.messages.length, 1);
@@ -405,7 +433,7 @@ const send = async (
 				[group.room]
 			)
 		)[0].max_seq,
-		2
+		3
 	);
 	assert.equal(
 		(
@@ -423,6 +451,8 @@ const send = async (
 		`${wsBase}/auth/user_channel?username=${b.username}`, b.token
 	);
 	await eventually(() => better_chat.get(`presence:${b.username}`));
+	const indexed = await send(groupWs, 'online member notice');
+	await eventually(() => nb.frames.some(frame => frame.notice?.id === indexed.id));
 	const invited = await request(
 		'/rtc/invite',
 		{ room, type: 'private', mode: 'private_audio' },
@@ -530,7 +560,7 @@ const send = async (
 	const groupPeer = await frameSocket(`${wsBase}/message/connect_chat?room=${revokedGroup.room}&id=${removed.id}&type=group`, removed.token);
 	await eventually(() => groupPeer.frames.some(frame => frame.name === 'history'));
 	await Query('DELETE FROM group_members WHERE group_id = ? AND user_id = ?', [revokedGroup.id, removed.id]);
-	await better_chat.publish(process.env.REDIS_KEY_PREFIX + 'pomelo:message:fanout', JSON.stringify({
+	await better_chat.publish(process.env.REDIS_KEY_PREFIX + 'pomelo:message:fanout:' + revokedGroup.room, JSON.stringify({
 		instanceId: 'foreign-regression-instance', room: revokedGroup.room,
 		message: { id: 999999, room_seq: 2, sender_id: roomOwner.id, receiver_id: revokedGroup.id, type: 'text', content: 'foreign group secret after revocation' }
 	}));
@@ -549,6 +579,7 @@ const send = async (
 		assert.equal(await publish(1), false, 'stale worker cannot broadcast an older sequence');
 		assert.equal(await publish(2), true, 'ambiguous equal-sequence publish can retry');
 		assert.equal(await publish(3), true);
+		assert.ok(await better_chat.ttl('pomelo:message:fanout-sequence:fenced-probe') > 60);
 		await eventually(() => observed.length === 3);
 		assert.deepEqual(observed, [2, 2, 3]);
 	} finally { await probe.quit(); }

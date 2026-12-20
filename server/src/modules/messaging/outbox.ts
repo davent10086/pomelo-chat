@@ -1,3 +1,5 @@
+import { better_chat } from '../../infrastructure/redis';
+import { runsDelivery } from '../../shared/process-role';
 import * as repository from './repository';
 import { randomUUID } from 'crypto';
 import { withTransaction } from '../../infrastructure/database-query';
@@ -6,8 +8,38 @@ import { boundedInteger } from '../../shared/validation';
 import type { OutboxDeliveryContext } from './contracts';
 
 const LEASE_SECONDS = 60;
-const CONCURRENCY = 8;
 type DeliveryHandler = (id: number, context: OutboxDeliveryContext) => Promise<void>;
+type WriteResult = { affectedRows: number };
+export interface OutboxQueue {
+	name: string;
+	pollMs: number;
+	concurrency: number;
+	claimNext: (token: string, leaseSeconds: number) => Promise<number | { id: number; recoverFromHistory: boolean } | undefined>;
+	renew: (id: number, token: string, leaseSeconds: number) => Promise<WriteResult>;
+	complete: (id: number, token: string) => Promise<WriteResult>;
+	retry: (id: number, token: string) => Promise<unknown>;
+	maintain?: () => Promise<void>;
+}
+
+const messageQueue: OutboxQueue = {
+	name: 'outbox',
+	pollMs: 2000,
+	concurrency: 8,
+	claimNext: (token, leaseSeconds) => withTransaction(async query => {
+		const [pending] = await repository.lockAvailableOutboxHead<Array<{ message_id: number; failed_at: Date | null }>>([1], query);
+		if (!pending) return;
+		await repository.claimOutboxRows([token, leaseSeconds, [pending.message_id]], query);
+		return { id: pending.message_id, recoverFromHistory: !!pending.failed_at };
+	}),
+	renew: (id, token, leaseSeconds) => repository.renewOutboxLease([leaseSeconds, id, token]),
+	complete: (id, token) => repository.completeOutboxClaim([id, token]),
+	retry: (id, token) => repository.retryOutboxClaim([id, token]),
+	maintain: async () => {
+		await repository.pruneDeliveredOutbox(boundedInteger('MESSAGE_OUTBOX_RETENTION_DAYS', 7));
+		setMessageGauge('pomelo_outbox_failed', Number((await repository.countFailedOutbox())[0]?.total || 0));
+	}
+};
+
 const positiveMilliseconds = (value: unknown, fallback: number): number =>
 	Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : fallback;
 
@@ -25,9 +57,13 @@ const bounded = async (work: Promise<unknown>, milliseconds: number): Promise<vo
 	}
 };
 
-/** At-least-once delivery. Only each room's oldest pending message may be claimed. */
+/** At-least-once delivery. Each queue defines which pending records can be claimed. */
 export class MessageOutboxWorker {
 	private active = false;
+	private lastPoll = 0;
+	isHealthy() {
+		return this.active && Date.now() - this.lastPoll < this.deliveryTimeoutMs + 10000;
+	}
 	private inFlight?: Promise<void>;
 	private requested = false;
 	private nextMaintenance = Date.now() + 60000;
@@ -38,7 +74,8 @@ export class MessageOutboxWorker {
 
 	constructor(
 		private readonly deliver: DeliveryHandler,
-		options: { deliveryTimeoutMs?: number; shutdownTimeoutMs?: number } = {}
+		options: { deliveryTimeoutMs?: number; shutdownTimeoutMs?: number } = {},
+		private readonly queue: OutboxQueue = messageQueue
 	) {
 		this.deliveryTimeoutMs = positiveMilliseconds(
 			options.deliveryTimeoutMs ?? process.env.MESSAGE_OUTBOX_DELIVERY_TIMEOUT_MS,
@@ -50,7 +87,8 @@ export class MessageOutboxWorker {
 	start(): void {
 		if (this.active) return;
 		this.active = true;
-		this.timer = setInterval(() => void this.flush(), 2000);
+		this.lastPoll = Date.now();
+		this.timer = setInterval(() => void this.flush(), this.queue.pollMs);
 		this.timer.unref();
 	}
 
@@ -75,41 +113,41 @@ export class MessageOutboxWorker {
 	}
 
 	private async drain(): Promise<void> {
-		if (Date.now() >= this.nextMaintenance) {
+		if (this.queue.maintain && Date.now() >= this.nextMaintenance) {
 			this.nextMaintenance = Date.now() + 60000;
 			try {
-				await repository.pruneDeliveredOutbox(boundedInteger('MESSAGE_OUTBOX_RETENTION_DAYS', 7));
-				setMessageGauge('pomelo_outbox_failed', Number((await repository.countFailedOutbox())[0]?.total || 0));
-			} catch (error) { console.error('[message:outbox] maintenance:', error); }
+				await this.queue.maintain();
+			} catch (error) { console.error(`[message:${this.queue.name}] maintenance:`, error); }
 		}
-		await Promise.all(Array.from({ length: CONCURRENCY }, () => this.drainLane()));
+		// Probe once for idle queues. Each claimed room can open another
+		// lane before delivery starts, up to the configured concurrency.
+		await this.drainLane(this.queue.concurrency);
 	}
 
-	private async drainLane(): Promise<void> {
+	private async drainLane(remaining: number): Promise<void> {
+		let next: Promise<void> | undefined;
 		try {
 			while (this.active) {
 				const token = randomUUID();
-				const rows = await withTransaction(async query => {
-					const pending = await repository.lockAvailableOutboxHead<Array<{ message_id: number }>>(
-						[1],
-						query
-					);
-					if (pending.length)
-						await repository.claimOutboxRows(
-							[token, LEASE_SECONDS, pending.map(row => row.message_id)],
-							query
-						);
-					return pending;
-				});
-				if (!rows.length) break;
-				await this.deliverClaim(rows[0].message_id, token);
+				const claim = await this.queue.claimNext(token, LEASE_SECONDS);
+				this.lastPoll = Date.now();
+				setMessageGauge(`pomelo_${this.queue.name}_last_poll_seconds`, this.lastPoll / 1000);
+				if (claim === undefined) break;
+				if (!next && remaining > 1)
+					next = this.drainLane(remaining - 1).finally(() => { next = undefined; });
+				const { id, recoverFromHistory } = typeof claim === 'number'
+					? { id: claim, recoverFromHistory: false }
+					: claim;
+				await this.deliverClaim(id, token, recoverFromHistory);
 			}
 		} catch (error) {
-			console.error('[message:outbox] recovery failed:', error);
+			console.error(`[message:${this.queue.name}] recovery failed:`, error);
+		} finally {
+			await next;
 		}
 	}
 
-	private async deliverClaim(id: number, token: string): Promise<void> {
+	private async deliverClaim(id: number, token: string, recoverFromHistory: boolean): Promise<void> {
 		const controller = new AbortController();
 		this.controllers.add(controller);
 		let deadline = performance.now() + LEASE_SECONDS * 1000;
@@ -129,11 +167,7 @@ export class MessageOutboxWorker {
 			return (renewal ||= (async () => {
 				const started = performance.now();
 				try {
-					const result = await repository.renewOutboxLease<{ affectedRows: number }>([
-						LEASE_SECONDS,
-						id,
-						token
-					]);
+					const result = await this.queue.renew(id, token, LEASE_SECONDS);
 					checkActive();
 					if (result.affectedRows !== 1) throw loseLease();
 					// Conservative deadline: time spent waiting for SQL never extends local authority.
@@ -170,23 +204,21 @@ export class MessageOutboxWorker {
 				aborted,
 				(async () => {
 					await assertLease();
-					await this.deliver(id, { signal: controller.signal, checkActive, assertLease });
+					await this.deliver(id, { signal: controller.signal, checkActive, assertLease, recoverFromHistory });
 					await assertLease();
-					const result = await repository.completeOutboxClaim<{ affectedRows: number }>([
-						id,
-						token
-					]);
+					const result = await this.queue.complete(id, token);
 					if (result.affectedRows !== 1) throw loseLease();
-					countMessageMetric('pomelo_outbox_dispatch_completed_total');
+					if (recoverFromHistory) countMessageMetric('pomelo_outbox_history_recovery_total');
+					countMessageMetric(`pomelo_${this.queue.name}_dispatch_completed_total`);
 				})()
 			]);
 		} catch (error) {
 			controller.abort(error);
-			console.error('[message:outbox] delivery failed id=%s', id, error);
-			countMessageMetric('pomelo_outbox_dispatch_errors_total');
+			console.error(`[message:${this.queue.name}] delivery failed id=%s`, id, error);
+			countMessageMetric(`pomelo_${this.queue.name}_dispatch_errors_total`);
 			await bounded(
-				repository.retryOutboxClaim([id, token]).catch(retryError => {
-					console.error('[message:outbox] retry scheduling failed:', retryError);
+				this.queue.retry(id, token).catch(retryError => {
+					console.error(`[message:${this.queue.name}] retry scheduling failed:`, retryError);
 				}),
 				this.shutdownTimeoutMs
 			);
@@ -212,8 +244,27 @@ export const startMessageOutbox = (handler: DeliveryHandler): void => {
 	worker = new MessageOutboxWorker(handler);
 };
 export const enableMessageOutbox = (): void => worker?.start();
-export const flushMessageOutbox = (): Promise<void> => worker?.flush() || Promise.resolve();
+const wakeChannel = (process.env.REDIS_KEY_PREFIX || '') + 'pomelo:outbox:wake';
+let wakeSubscriber: ReturnType<typeof better_chat.duplicate> | undefined;
+
+// Wake-ups only reduce latency. SQL polling still recovers missed notifications.
+export const flushMessageOutbox = async (): Promise<void> => {
+	if (worker) return worker.flush();
+	if (!runsDelivery && better_chat.status === 'ready')
+		await better_chat.publish(wakeChannel, '1').catch(() => countMessageMetric('pomelo_outbox_wake_errors_total'));
+};
+export const startOutboxWakeups = async () => {
+	if (wakeSubscriber) return;
+	wakeSubscriber = better_chat.duplicate();
+	wakeSubscriber.on('error', error => console.error('[outbox] wake subscriber:', error.message));
+	wakeSubscriber.on('message', () => void worker?.flush());
+	await wakeSubscriber.subscribe(wakeChannel);
+	void worker?.flush();
+};
+export const messageWorkerReady = () => !!worker?.isHealthy();
 export const stopMessageOutbox = async (): Promise<void> => {
 	await worker?.stop();
+	wakeSubscriber?.disconnect();
+	wakeSubscriber = undefined;
 	worker = undefined;
 };

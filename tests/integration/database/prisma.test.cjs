@@ -13,6 +13,11 @@ const prefix = 'prisma_' + randomUUID().slice(0, 16);
 const userData = name => ({ username: name, password: 'test-only-hash', phone: name, name });
 (async () => {
   await initDatabase();
+  // Querying the generated models exercises every scalar projection against the migrated database.
+  for (const model of ['conversation', 'message', 'message_outbox', 'message_recall_outbox'])
+    await prisma[model].findFirst();
+  const eventIndex = await Query("SELECT COLUMN_NAME AS fieldName FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='message' AND INDEX_NAME='idx_message_room_event' ORDER BY SEQ_IN_INDEX");
+  assert.deepEqual(eventIndex.map(row => row.fieldName), ['room','type','event_seq']);
   const legacyClock = await new Promise((resolve, reject) => migrationPool.query('SELECT CURRENT_TIMESTAMP(0) AS instant', (error, rows) => error ? reject(error) : resolve(rows[0].instant)));
   const prismaClock = (await Query('SELECT CURRENT_TIMESTAMP(0) AS instant'))[0].instant;
   assert.ok(Math.abs(legacyClock.getTime() - prismaClock.getTime()) < 2000, 'Prisma must preserve existing timestamp interpretation');

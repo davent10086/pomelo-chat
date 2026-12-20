@@ -14,6 +14,7 @@ export interface PersistedMessage {
 	status: number;
 	client_msg_id?: string | null;
 	conversation_id?: number;
+	event_seq?: number;
 	room_seq?: number;
 }
 
@@ -21,18 +22,19 @@ export interface PersistedMessage {
 export const persistMessage = async (
 	query: SqlQuery,
 	msg: PersistedMessage,
-	lockedConversation?: { id: number; last_seq: number }
+	lockedConversation?: { id: number; last_seq: number; last_event_seq: number }
 ): Promise<number> => {
 	if (!lockedConversation)
 		await repository.ensureConversation([msg.room, msg.type, msg.receiver_id], query);
 	const rows = lockedConversation
 		? [lockedConversation]
-		: await repository.lockConversationSequence<Array<{ id: number; last_seq: number }>>(
+		: await repository.lockConversationSequence<Array<{ id: number; last_seq: number; last_event_seq: number }>>(
 				[msg.room],
 				query
 			);
 	if (!rows.length) throw new Error('Conversation not found');
 	msg.conversation_id = rows[0].id;
+	msg.event_seq = Number(rows[0].last_event_seq) + 1;
 	msg.room_seq = Number(rows[0].last_seq) + 1;
 	const result = await repository.insertMessage<{ insertId: number }>(msg, query);
 	if (msg.media_type !== 'text') {
@@ -41,13 +43,14 @@ export const persistMessage = async (
 		msg.file_size = attachment.size;
 		await repository.updateMessageFileSize([msg.file_size, result.insertId], query);
 	}
-	await repository.advanceConversation([msg.room_seq, result.insertId, msg.conversation_id], query);
+	const advance = [msg.room_seq, result.insertId, msg.conversation_id];
 	if (lockedConversation) {
-		const statistics = await repository.incrementExistingMessageStatistics<{
-			affectedRows: number;
-		}>([msg.room], query);
-		if (statistics.affectedRows !== 1) throw new Error('Message statistics missing');
-	} else await repository.incrementMessageStatistics([msg.room], query);
+		const updated = await repository.advanceConversationAndStatistics<{ affectedRows: number }>(advance, query);
+		if (updated.affectedRows !== 2) throw new Error('Conversation or statistics missing');
+	} else {
+		await repository.advanceConversation(advance, query);
+		await repository.incrementMessageStatistics([msg.room], query);
+	}
 	await repository.insertMessageOutbox([result.insertId, msg.conversation_id], query);
 	return result.insertId;
 };

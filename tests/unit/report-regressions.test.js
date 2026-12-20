@@ -50,8 +50,10 @@ test('history uses n+1 in both directions and exposes a forward sequence cursor'
   assert.deepEqual(forward.messages.map(item => item.id), [1, 2]);
   data = [row(1), row(2)];
   assert.equal((await fetchHistoryMessages(1, 'group', 'group', undefined, 2, 0)).hasMore, false);
+  t.mock.method(read, 'currentEvent', async () => 9);
   t.mock.method(read, 'listHistoryBeforeId', async args => { assert.equal(args.at(-1), 3); return [row(1), row(2), row(3)]; });
   const backward = await fetchHistoryMessages(1, 'group', 'group', undefined, 2);
+  assert.equal(backward.eventCursor, 9);
   assert.deepEqual(backward.messages.map(item => item.id), [2, 3]); assert.equal(backward.nextBeforeId, 2);
 });
 

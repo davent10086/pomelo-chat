@@ -5,7 +5,7 @@ import { registerSessionSocket, validateSessionSocket } from './session-sockets'
 import { authorizeChatRoom } from '../social/public';
 import { fetchHistoryMessages } from '../messaging/public';
 import { writeAndSend } from '../messaging/public';
-import { ChatRooms, sendFrame } from './message-delivery';
+import { ChatRooms, joinRoomFanout, sendFrame } from './message-delivery';
 import { acknowledgeDelivery } from './delivery-observation';
 import { admitChatSocket } from './chat-admission';
 import { MessageOverloadError } from '../../shared/overload';
@@ -111,6 +111,8 @@ export const connectChat = async (ws: WebSocket, req: Request): Promise<void> =>
 			return;
 		}
 		if (ws.readyState !== 1) return;
+		await joinRoomFanout(room, ws);
+		if (ws.readyState !== 1) return;
 		ChatRooms[room] ||= {};
 		const socketKey = `${id}:${Math.random().toString(36).slice(2)}`;
 		ChatRooms[room][socketKey] = { ws, userId: decoded.id as UserId, type };
@@ -143,10 +145,11 @@ export const connectChat = async (ws: WebSocket, req: Request): Promise<void> =>
 				}
 				const fileName = mediaType === 'text' ? null : normalizeFileName(message.fileName);
 				const outbound = await enqueueRoomWrite(room, async () => {
-					if (
-						!(await validateSessionSocket(ws)) ||
-						!(await authorizeChatRoom(decoded.id as UserId, room, type))
-					)
+					const [valid, access] = await Promise.all([
+						validateSessionSocket(ws),
+						authorizeChatRoom(decoded.id as UserId, room, type)
+					]);
+					if (!valid || !access)
 						throw new Error('Session or room access revoked');
 					return writeAndSend(
 						type,
@@ -235,6 +238,7 @@ export const connectChat = async (ws: WebSocket, req: Request): Promise<void> =>
 		}
 		sendFrame(ws, {
 			name: 'history',
+			eventCursor: history?.eventCursor,
 			peerReadSeq: history?.peerReadSeq || 0,
 			messages: history?.messages || [],
 			hasMore: history?.hasMore,

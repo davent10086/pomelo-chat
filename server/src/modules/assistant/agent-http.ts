@@ -8,6 +8,8 @@ import {
 	normalizeAgentRequest,
 	runLangChainAgent
 } from './agent';
+import { countMessageMetric, setMessageGauge } from '../../infrastructure/message-metrics';
+let streams = 0;
 export const agentStream = async (req: Request, res: Response): Promise<void> => {
 	const { input, room, context } = req.body || {};
 	if (!input || typeof input !== 'string' || input.length > MAX_INPUT_LENGTH) {
@@ -35,7 +37,11 @@ export const agentStream = async (req: Request, res: Response): Promise<void> =>
 	res.once('close', onClientClose);
 	const heartbeat = setInterval(() => { if (!res.writableEnded) res.write(': heartbeat\n\n'); }, 15000);
 	heartbeat.unref();
-	const deadline = setTimeout(() => controller.abort(new Error('Agent total timeout')), 120000);
+	setMessageGauge('pomelo_assistant_active_streams', ++streams);
+	const deadline = setTimeout(() => {
+		countMessageMetric('pomelo_assistant_timeouts_total');
+		controller.abort(new Error('Agent total timeout'));
+	}, 120000);
 	try {
 		const userId = Number(req.user!.id);
 		if (!Number.isFinite(userId)) {
@@ -69,6 +75,7 @@ export const agentStream = async (req: Request, res: Response): Promise<void> =>
 			res.end();
 		}
 	} finally {
+		setMessageGauge('pomelo_assistant_active_streams', --streams);
 		clearInterval(heartbeat);
 		clearTimeout(deadline);
 		if (!res.writableEnded) res.end();

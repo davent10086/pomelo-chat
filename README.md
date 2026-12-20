@@ -116,13 +116,35 @@ pnpm test:desktop
 
 具体依赖、命令和诊断方式见 [测试说明](tests/README.md) 与 [测试计划](docs/TEST_PLAN.md)；压测见 [压测说明](qa/benchmarks/README.md)。
 
+## 可选的分进程部署
+
+默认 `POMELO_ROLE=all`，单进程运行。要隔离聊天、投递和 AI，请在配置好原有 Compose 环境变量后运行：
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.split.yml up -d --build
+```
+
+- `gateway` 负责 HTTP、WebSocket、房间订阅和数据库迁移。Nginx 将 `/api/chat/v1/assistant/` 转发给 `assistant`，AI 相关环境变量应配置在该服务。
+- `worker` 消费消息和撤回 Outbox。新消息提交后通过 Redis 唤醒投递，漏收唤醒时仍有数据库轮询。请至少运行一个 worker，并分别监控各进程的健康状态与积压指标。
+- 所有角色共享 MySQL、Redis 和 JWT 配置。房间消息频道已改为按房间订阅，旧版和新版网关无法互收实时消息，升级时建议统一切换并让客户端重连。大群通知按 256 人分页查询，只向在线成员所在实例发送。
+
+## 消息恢复和上线检查
+
+升级时先停止旧版写入，使用同一版本的网关执行迁移，确认就绪后再启动独立的投递和助手进程。关闭自动迁移的环境需要在源码目录先运行 `pnpm --dir server run db:migrate`。新安装和升级共用 [版本化变更清单](server/src/infrastructure/database/versioned-schema.ts)。新增 DDL 逐项追加到清单，同步修改 Prisma 模型并重新生成客户端。历史建表文件保持为兼容基线。
+
+- `room_seq` 决定展示顺序。历史首屏提供 `eventCursor`，客户端断线后用 `afterEvent` 查询此后发生变化的消息。创建和撤回在同一会话锁内推进游标，同一条消息的多次变更合并为最新状态。旧客户端仍可使用 `afterSeq` 补拉新消息。
+- Outbox 连续投递失败默认 3 次后进入补拉恢复。保留较高次数配置时，首次失败已满 10 秒后的下一次失败也会触发降级。退避最多 8 秒。实际耗时还包括轮询、请求超时和依赖服务恢复，发布失败仍保留队头。
+- 房间发布序号保留 7 天，每次发布续期。投递进程启动后按批扫描旧键，只为没有过期时间的本项目序号键设置期限。群通知优先使用在线用户索引缩小查询范围，候选超过 256 人或没有索引时按群成员分页，实际发送前仍校验成员身份和在线租约。
+- `/api/chat/v1/ready` 按角色检查数据库、Redis、积压采样、事件循环、网关订阅和消费进度。返回 503 时检查 `failures` 与进程日志。独立网关不依赖 Worker 才能启动，需另监控 `pomelo_delivery_worker_available`，连续为 0 表示未收到健康投递进程心跳。
+- 建议为 `pomelo_runtime_ready=0`、`pomelo_outbox_backlog_alarm=1` 和持续增长的 `pomelo_assistant_timeouts_total` 配置告警。应用提供指标和状态变化日志，外部告警接收端由部署环境配置。
+
 ## 当前限制
 
 - 登录使用 Redis token 白名单，新登录会使旧登录失效，不支持多设备并行会话。
 - “忘记密码”允许凭绑定手机号直接重置密码，当前不验证手机号归属；知道绑定号码的人即可重置对应账号密码。
 - 系统消息提醒需要授权，客户端关闭后不提供离线推送；没有群聊已读成员列表。
 - 置顶、免打扰、本地隐藏和通知开关不跨设备同步。撤回无法删除他人已保存或转发的副本。
-- Redis 广播不保存离线消息，断线补齐依赖数据库历史；Outbox 达到重试上限后需人工处理，可通过服务端 `outbox:retry` 命令恢复。
+- Redis 广播不保存离线消息，断线补齐依赖数据库历史；Outbox 达到重试上限后，会在下一次到期时通知客户端从失败消息开始补拉。通知发布失败时保留队头并退避重试，成功后继续同会话投递。可通过 `pomelo_outbox_history_recovery_total` 观察恢复次数，也可对未被领取的失败消息执行服务端 `outbox:retry`，重新尝试常规投递。
 - AI、外部 MCP 和音视频的可用性依赖相应服务配置，不能仅靠启动网页获得。
 
 ## License

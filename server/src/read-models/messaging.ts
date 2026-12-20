@@ -70,6 +70,17 @@ export const listGroupChatSummaries = <T = unknown>(
 	);
 };
 
+export const currentEvent = async (room: string) => {
+	const [row] = await Query<Array<{ last_event_seq: number }>>(
+		'SELECT last_event_seq FROM conversation WHERE room = ?', [room]
+	);
+	return Number(row?.last_event_seq || 0);
+};
+export const listChanges = <T>(bindings: unknown) => Query<T>(
+	`SELECT m.*, u.avatar FROM message m LEFT JOIN user u ON u.id = m.sender_id
+	 WHERE m.room = ? AND m.type = ? AND m.event_seq > ? ORDER BY m.event_seq LIMIT ?`, bindings
+);
+
 export const listHistoryAfterSequence = <T = unknown>(
 	bindings: unknown,
 	executor: SqlQuery = Query
@@ -92,7 +103,7 @@ export const listHistoryBeforeId = <T = unknown>(
 		FROM (
 			SELECT
 				id,
-				client_msg_id,
+				client_msg_id, event_seq,
 				CASE WHEN room_seq = 0 THEN id ELSE room_seq END AS room_seq,
 				sender_id,
 				receiver_id,

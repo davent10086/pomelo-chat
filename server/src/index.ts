@@ -3,7 +3,7 @@ import 'dotenv/config';
 import http from 'http';
 import expressWs from 'express-ws';
 import app, { registerAppRoutes } from './controller/app';
-import { startBackgroundServices, stopBackgroundServices } from './runtime';
+import { startBackgroundServices, stopBackgroundServices, runtimeFailures } from './runtime';
 import { better_chat } from './infrastructure/redis';
 import { assertDatabaseConnection, initDatabase, closeDatabase } from './infrastructure/database';
 import { secretKey } from './modules/identity/session';
@@ -18,7 +18,7 @@ const server = http.createServer(app);
 // 初始化 express-ws，设置最大传输文件大小 5G
 // H8: 统一为单一 server，确保 wsOptions 生效
 const realtime = expressWs(app, server, { wsOptions: { maxPayload: 1024 * 1024 } });
-registerAppRoutes();
+registerAppRoutes(runtimeFailures);
 
 const startServer = async (): Promise<void> => {
 	await assertDatabaseConnection();

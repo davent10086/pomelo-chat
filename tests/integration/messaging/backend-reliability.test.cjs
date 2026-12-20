@@ -23,7 +23,6 @@ const effects = {
 	notifyUser: async () => {
 		throw new Error('injected notification outage');
 	},
-	isOnline: () => false,
 	initializeGroupMessage: persistMessage
 };
 const services = createHttpHandlers({
@@ -104,18 +103,28 @@ async function main() {
 	assert.equal(await getPublicUserProfile(2147483647), null);
 	const notifications = [];
 	const originalPublish = better_chat.publish;
+	const routed = [];
 	better_chat.publish = async (_channel, raw) => {
+		routed.push(_channel);
 		notifications.push(JSON.parse(raw));
 		return 1;
 	};
 	try {
 		const { NotificationUser } = require("../../../server/src/modules/realtime/public");
 		await NotificationUser({ receiver_id: owner.id, name: 'friendList' });
+		assert.equal(notifications.length, 0, 'skip offline users');
+		await better_chat.set(`presence:${owner.username}`, 'peer:current', 'EX', 30);
+		const { renewPresence } = require('../../../server/src/modules/realtime/notification-socket');
+		assert.equal(await renewPresence(owner.username, 'stale:old'), 0);
+		assert.equal(await renewPresence(owner.username, 'peer:current'), 1);
+		await NotificationUser({ receiver_id: owner.id, name: 'friendList' });
+		assert.deepEqual(routed, [process.env.REDIS_KEY_PREFIX + 'pomelo:notifications:peer']);
 		await NotificationUser({ receiver_id: 2147483647, name: 'friendList' });
 		assert.equal(notifications.length, 1);
 		assert.equal(notifications[0].username, owner.username);
 	} finally {
 		better_chat.publish = originalPublish;
+		await better_chat.del(`presence:${owner.username}`);
 	}
 	const friend = await Query(
 		'INSERT INTO friend (owner_id, user_id, username, group_id, room, remark) VALUES (?, ?, ?, ?, ?, ?)',
@@ -288,6 +297,24 @@ async function main() {
 	assert.equal(deliveries.length, 4);
 	assert.equal(new Set(deliveries).size, 4);
 	assert.ok(deliveries.indexOf(slow1) < deliveries.indexOf(slow2));
+
+	const parked = await insertMessage(fast, 'exhausted');
+	const follower = await insertMessage(fast, 'after exhausted');
+	await Query("UPDATE message_outbox SET first_failure_at = DATE_SUB(NOW(), INTERVAL 11 SECOND), claim_token = 'slow' WHERE message_id = ?", [parked]);
+	await require('../../../server/src/modules/messaging/repository').retryOutboxClaim([parked, 'slow']);
+	await Query('UPDATE message_outbox SET next_attempt_at = NOW() WHERE message_id = ?', [parked]);
+	const recovered = [];
+	const recoveryWorker = makeWorker(async (id, context) => {
+		recovered.push([id, context.recoverFromHistory]);
+		if (recovered.length === 1) throw new Error('injected resync outage');
+	});
+	await recoveryWorker.flush();
+	assert.deepEqual(recovered, [[parked, true]], 'failed recovery must not release the follower');
+	await Query('UPDATE message_outbox SET next_attempt_at = NOW() WHERE message_id = ?', [parked]);
+	await recoveryWorker.flush();
+	await recoveryWorker.stop();
+	assert.deepEqual(recovered, [[parked, true], [parked, true], [follower, false]]);
+	assert.equal((await Query('SELECT COUNT(*) AS n FROM message_outbox WHERE message_id IN (?, ?) AND delivered_at IS NULL', [parked, follower]))[0].n, 0);
 
 	const failedId = await insertMessage(fast, 'retry');
 	const nextId = await insertMessage(fast, 'after retry');

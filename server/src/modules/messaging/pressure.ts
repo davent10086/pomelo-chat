@@ -8,6 +8,7 @@ interface PressureRow {
 	pending: number;
 	oldestSeconds: number;
 }
+let alarm = false;
 let timer: ReturnType<typeof setInterval> | undefined;
 let flight: Promise<void> | undefined;
 let snapshot:
@@ -25,6 +26,12 @@ export const refreshMessagePressure = (): Promise<void> => {
 				oldest,
 				rooms: new Map(rows.map(row => [Number(row.conversationId), row]))
 			};
+			const overloaded = oldest >= positiveSetting('MESSAGE_OUTBOX_MAX_AGE_SECONDS', 3)
+				|| pending >= positiveSetting('MESSAGE_OUTBOX_MAX_PENDING', 500)
+				|| rows.some(row => Number(row.pending) >= positiveSetting('MESSAGE_OUTBOX_ROOM_MAX_PENDING', 40));
+			if (overloaded !== alarm) console.warn('[outbox]', overloaded ? 'backlog' : 'recovered', { pending, oldest });
+			alarm = overloaded;
+			setMessageGauge('pomelo_outbox_backlog_alarm', alarm ? 1 : 0);
 			setMessageGauge('pomelo_outbox_pending', pending);
 			setMessageGauge('pomelo_outbox_oldest_seconds', oldest);
 			setMessageGauge(
@@ -43,6 +50,7 @@ export const refreshMessagePressure = (): Promise<void> => {
 	});
 	return flight;
 };
+export const pressureReady = () => !!snapshot && Date.now() - snapshot.at < 10000;
 export const startMessagePressure = async (): Promise<void> => {
 	await refreshMessagePressure();
 	if (!timer) {

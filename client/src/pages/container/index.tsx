@@ -137,10 +137,35 @@ const Container = () => {
 			`${wsBaseURL}/auth/user_channel?username=${encodeURIComponent(username)}`, undefined, ['pomelo-token', token]
 		);
 
+		let refreshVersion = 0;
+		const refresh = () => {
+			const version = ++refreshVersion;
+			console.log('[通知管道] 连接成功');
+			addressBookRef.current?.refreshFriendList();
+			addressBookRef.current?.refreshGroupChatList();
+			chatRef.current?.refreshChatList();
+			void Request.get<{ call: { callId: string; room: string; mode: string; callReceiverList: ICallReceiverInfo[] } | null }>('/rtc/current').then(result => {
+				const call = result.data.data?.call;
+				if (result.data.code !== 200 || socket.current !== ws || tokenStorage.getItem() !== token || version !== refreshVersion) return;
+				if (!call) {
+					setCallId(undefined);
+					setAudioModal(false);
+					setVideoModal(false);
+					return;
+				}
+				setCallId(call.callId); setRoom(call.room); setCurMode(call.mode); setCallReceiverList(call.callReceiverList);
+				if (call.mode.includes('audio')) setAudioModal(true); else setVideoModal(true);
+			}).catch(() => undefined);
+		};
+
 		ws.onMessage = e => {
 			// H11: safeParse 保护，非法 JSON 不致白屏
 			const message = safeParse<{ name: string; callId?: string; status?: string; memberStatus?: string; mediaGeneration?: number; callReceiverList?: ICallReceiverInfo[]; room?: string; mode?: string }>(e.data, { name: '' });
 			switch (message.name) {
+				case 'notification_ready':
+				case 'notification_resync':
+					refresh();
+					break;
 				case 'friendList':
 					addressBookRef.current?.refreshFriendList();
 					break;
@@ -152,9 +177,11 @@ const Container = () => {
 					chatRef.current?.scheduleChatListRefresh();
 					break;
 				case 'call_state':
+					refreshVersion++;
 					window.dispatchEvent(new CustomEvent('pomelo-call-state', {detail: message}));
 					break;
 				case 'create_room': {
+					refreshVersion++;
 					try {
 						const { callReceiverList, room, mode } = message;
 						if (callReceiverList && room && mode) {
@@ -174,19 +201,6 @@ const Container = () => {
 					break;
 				}
 			}
-		};
-
-		ws.onOpen = () => {
-			console.log('[通知管道] 连接成功');
-			addressBookRef.current?.refreshFriendList();
-			addressBookRef.current?.refreshGroupChatList();
-			chatRef.current?.refreshChatList();
-			void Request.get<{ call: { callId: string; room: string; mode: string; callReceiverList: ICallReceiverInfo[] } | null }>('/rtc/current').then(result => {
-				const call = result.data.data?.call;
-				if (socket.current !== ws || tokenStorage.getItem() !== token || !call) return;
-				setCallId(call.callId); setRoom(call.room); setCurMode(call.mode); setCallReceiverList(call.callReceiverList);
-				if (call.mode.includes('audio')) setAudioModal(true); else setVideoModal(true);
-			}).catch(() => undefined);
 		};
 
 		ws.onClose = event => {
