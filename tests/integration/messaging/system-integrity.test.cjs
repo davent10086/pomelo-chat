@@ -54,7 +54,7 @@ net.Socket.prototype.connect = originalConnect;
 assert.equal(importConnections, 0, 'imports must not open Redis or background sockets');
 assert.equal(activeTimers.size, 0, 'imports must not start periodic work');
 const server = http.createServer(app);
-serverRequire('express-ws')(app, server);
+const wss = serverRequire('express-ws')(app, server).getWss();
 registerAppRoutes(runtimeFailures);
 const sockets = [];
 const uploadedDirs = [];
@@ -205,11 +205,30 @@ const send = async (
 	)[0];
 	assert.equal(groupConversation.last_seq, 1);
 	assert.ok(groupConversation.last_message_id);
-	const groupWs = await frameSocket(
-		`${wsBase}/message/connect_chat?room=${group.room}&id=${a.id}&type=group`,
-		a.token
-	);
-	const secondGroup = await send(groupWs, 'second group message');
+	// Hold the API rate check until the server has received the first client frame.
+	const firstFrame = new Promise(resolve => {
+		wss.once('connection', socket => socket.once('message', resolve));
+	});
+	const originalEval = better_chat.eval;
+	let rateCheckDelayed = false;
+	better_chat.eval = async function (...args) {
+		if (String(args[2]).startsWith('rate:api:')) {
+			rateCheckDelayed = true;
+			await firstFrame;
+		}
+		return originalEval.apply(this, args);
+	};
+	let groupWs, secondGroup;
+	try {
+		groupWs = await frameSocket(
+			`${wsBase}/message/connect_chat?room=${group.room}&id=${a.id}&type=group`,
+			a.token
+		);
+		secondGroup = await send(groupWs, 'second group message');
+		assert.equal(rateCheckDelayed, true);
+	} finally {
+		better_chat.eval = originalEval;
+	}
 	assert.equal(secondGroup.room_seq, 2);
 	const groupHistory = '/message/history?type=group&room=' + group.room;
 	const snapshot = (await request(groupHistory, undefined, b.token)).data;

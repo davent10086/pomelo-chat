@@ -10,6 +10,8 @@ import { randomUUID } from 'crypto';
 import authRouter from './routes/auth';
 import friendRouter from './routes/friend';
 import messageRouter from './routes/message';
+import { bufferChatHandshake } from '../modules/realtime/chat-socket';
+import type { WebSocket } from 'ws';
 import groupRouter from './routes/group';
 import rtcRouter from './routes/rtc';
 import fileRouter from './routes/file';
@@ -131,6 +133,11 @@ export const registerAppRoutes = (checkRuntime: () => string[] = () => []): void
 	app.use(requestContext);
 
 	app.use('', cors);
+	if (servesChat) app.use('/api/chat/v1/message', (req, _res, next) => {
+		const { ws } = req as typeof req & { ws?: WebSocket };
+		if (ws) bufferChatHandshake(ws);
+		next();
+	});
 	app.use('/api/chat/v1', cors, apiRateLimit);
 	app.use(bodyParser.json({ limit: process.env.JSON_BODY_LIMIT || '2mb' }));
 	app.use(bodyParser.urlencoded({ limit: process.env.FORM_BODY_LIMIT || '2mb', extended: true }));

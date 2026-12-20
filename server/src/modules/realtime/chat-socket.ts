@@ -68,7 +68,12 @@ const getWsToken = (req: Request): string => {
 	return protocolToken || '';
 };
 
-export const connectChat = async (ws: WebSocket, req: Request): Promise<void> => {
+const handshakes = new WeakMap<WebSocket, { pendingFrames: RawData[]; stop: () => void }>();
+
+// express-ws accepts frames before async HTTP middleware finishes.
+export const bufferChatHandshake = (ws: WebSocket) => {
+	const existing = handshakes.get(ws);
+	if (existing) return existing;
 	const pendingFrames: RawData[] = [];
 	const bufferFrame = (data: RawData) => {
 		const size = Array.isArray(data)
@@ -82,7 +87,21 @@ export const connectChat = async (ws: WebSocket, req: Request): Promise<void> =>
 		}
 		pendingFrames.push(data);
 	};
+	const stop = () => {
+		ws.removeListener('message', bufferFrame);
+		ws.removeListener('close', stop);
+		handshakes.delete(ws);
+	};
+	const handshake = { pendingFrames, stop };
+	handshakes.set(ws, handshake);
 	ws.on('message', bufferFrame);
+	ws.once('close', stop);
+	return handshake;
+};
+
+export const connectChat = async (ws: WebSocket, req: Request): Promise<void> => {
+	if (ws.readyState !== 1) return;
+	const { pendingFrames, stop } = bufferChatHandshake(ws);
 	const params = new URLSearchParams(req.url!.split('?')[1]);
 	const room = params.get('room') || '';
 	const id = params.get('id') || '';
@@ -213,7 +232,7 @@ export const connectChat = async (ws: WebSocket, req: Request): Promise<void> =>
 					});
 			}
 		});
-		ws.removeListener('message', bufferFrame);
+		stop();
 		for (const frame of pendingFrames.splice(0)) ws.emit('message', frame);
 		ws.on('close', () => {
 			if (ChatRooms[room]?.[socketKey]?.ws === ws) {
@@ -250,6 +269,6 @@ export const connectChat = async (ws: WebSocket, req: Request): Promise<void> =>
 		sendFrame(ws, { name: 'error', message: 'message channel failed' });
 		ws.close();
 	} finally {
-		ws.removeListener('message', bufferFrame);
+		stop();
 	}
 };
