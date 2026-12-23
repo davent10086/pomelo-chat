@@ -40,6 +40,9 @@ export const router: Array<IRouter> = [
 		path: '/',
 		component: withPrivateRoute(lazy(() => import('@/pages/home'))), // 需要登录才能访问的页面
 		children: [
+			...['web', 'web/files', 'web/address-book'].map(path => ({
+				path, component: withPrivateRoute(lazy(() => import('@/pages/home')))
+			})),
 			{ path: 'files', component: withPrivateRoute(lazy(() => import('@/pages/home'))) },
 			{
 				path: 'chat',

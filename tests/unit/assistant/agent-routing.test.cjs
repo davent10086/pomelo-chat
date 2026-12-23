@@ -24,6 +24,9 @@ assert.deepEqual(agentsOf('总结聊天并生成回复和待办'), [
 assert.deepEqual(agentsOf('你好'), ['coordinator_agent']);
 assert.ok(agentsOf('你好', 'private-room').includes('chat_context_agent'));
 
+assert.deepEqual(agentsOf('帮我回复对方', 'private-room'), ['coordinator_agent','chat_context_agent','reply_agent']);
+assert.deepEqual(agentsOf('提取待办', 'private-room'), ['coordinator_agent','chat_context_agent','todo_agent']);
+
 const normalized = normalizeAgentRequest('room-1', {
 	currentChatType: 'group',
 	currentReceiverId: '42',
@@ -46,3 +49,17 @@ assert.equal(normalizeAgentRequest(undefined, { readOnly: 'true' }).context.read
 
 console.log('[agent-routing-test] all assertions passed');
 process.exit(0);
+
+const {compactHistory,compactMessages,discoveryType,excludedByIntent}=require('../../../server/src/modules/assistant/request-plan');
+assert.equal(discoveryType('请查一下我最近的所有私聊，找报价'),'private');
+assert.equal(discoveryType('所有群聊里，排除公司群'),undefined);
+assert.equal(discoveryType('只看当前聊天'),undefined);
+assert.ok(excludedByIntent('查看聊天记录').includes('read_attachment'));
+assert.ok(!excludedByIntent('阅读PDF文件').includes('read_attachment'));
+const history='紫藤收货标记 7700\n'+'周报\n'.repeat(4000)+'最新回复';
+const compact=compactHistory(history,'紫藤');
+assert.ok(compact.length<=6000 && compact.includes('7700') && compact.endsWith('最新回复'));
+const recent=[{content:history},{content:'短消息'}];
+assert.equal(compactMessages(recent,'紫藤'),true);
+assert.ok(recent[0].content.length+recent[1].content.length<=10000);
+assert.equal(recent[1].content,'短消息');

@@ -24,7 +24,8 @@ test('attachment names survive reload, file library supports downloads and navig
 		const download = await downloadReady;
 		expect(download.suggestedFilename()).toBe(filename);
 		expect(createHash('sha256').update(await fs.readFile((await download.path())!)).digest('hex')).toBe(createHash('sha256').update(bytes).digest('hex'));
-		await page.getByRole('button', { name: '聊天文件', exact: true }).click();
+		await page.getByLabel('主菜单').click();
+		await page.getByRole('menuitem', { name: '聊天文件', exact: true }).click();
 		await expect(page).toHaveURL(/\/files$/);
 		await expect(page.getByRole('region', { name: '聊天文件', exact: true })).toBeVisible();
 		await expect(page.getByText(filename, { exact: true })).toBeVisible();

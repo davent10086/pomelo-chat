@@ -10,9 +10,9 @@ import { getAuthorizedMediaURL } from '@/utils/media-url';
 import styles from './index.module.less';
 
 type AttachmentPage = { messages: IMessageItem[]; hasMore: boolean; nextBeforeId?: number };
-export default function ChatFiles() {
+export default function ChatFiles({ conversation }: { conversation?: IMessageListItem }) {
 	const [rooms, setRooms] = useState<IMessageListItem[]>([]);
-	const [room, setRoom] = useState('');
+	const [room, setRoom] = useState(conversation?.room || '');
 	const [kind, setKind] = useState<'file' | 'image' | 'video'>('file');
 	const [rows, setRows] = useState<IMessageItem[]>([]);
 	const [cursor, setCursor] = useState<number>();
@@ -22,9 +22,10 @@ export default function ChatFiles() {
 	const [error, setError] = useState('');
 	const [revision, setRevision] = useState(0);
 	const [roomRevision, setRoomRevision] = useState(0);
-	const [roomsLoading, setRoomsLoading] = useState(true);
+	const [roomsLoading, setRoomsLoading] = useState(!conversation);
 	const downloading = useRef(new Set<string>());
 	useEffect(() => {
+		if (conversation) return;
 		const controller = new AbortController();
 		setRoomsLoading(true); setError('');
 		void getChatList(controller.signal).then(result => {
@@ -35,8 +36,8 @@ export default function ChatFiles() {
 		}).catch(() => { if (!controller.signal.aborted) setError('无法加载会话，请刷新重试'); })
 			.finally(() => { if (!controller.signal.aborted) setRoomsLoading(false); });
 		return () => controller.abort();
-	}, [roomRevision]);
-	const selected = rooms.find(item => item.room === room);
+	}, [roomRevision, conversation]);
+	const selected = conversation || rooms.find(item => item.room === room);
 	const type = selected?.receiver_username ? 'private' : 'group';
 	useEffect(() => {
 		if (!room) { setRows([]); setLoading(false); return; }
@@ -65,13 +66,13 @@ export default function ChatFiles() {
 		finally { downloading.current.delete(item.content); }
 	};
 	return <section className={styles.filesPage} aria-label="聊天文件">
-		<header><div><h1>聊天文件</h1><p>按会话查找和下载文件、图片与视频。</p></div>
+		<header><div><h1>{conversation ? '共享附件' : '聊天文件'}</h1>{!conversation && <p>按会话查找和下载文件、图片与视频。</p>}</div>
 			<Button aria-label="刷新聊天文件" icon={<ReloadOutlined />} disabled={loading || roomsLoading}
 				onClick={() => { setCursor(undefined); setRevision(value => value + 1); setRoomRevision(value => value + 1); }}>刷新</Button></header>
 		<div className={styles.filters}>
-			<Select aria-label="文件所属会话" placeholder="选择会话" value={room || undefined} loading={roomsLoading}
+			{!conversation && <Select aria-label="文件所属会话" placeholder="选择会话" value={room || undefined} loading={roomsLoading}
 				showSearch optionFilterProp="label" options={rooms.map(item => ({ value: item.room, label: item.name }))}
-				onChange={value => { setRoom(value); setCursor(undefined); }} />
+				onChange={value => { setRoom(value); setCursor(undefined); }} />}
 			<Select aria-label="附件类型" value={kind} options={[{ value: 'file', label: '文件' }, { value: 'image', label: '图片' }, { value: 'video', label: '视频' }]}
 				onChange={value => { setKind(value); setCursor(undefined); }} />
 		</div>

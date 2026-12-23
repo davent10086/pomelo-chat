@@ -1,4 +1,5 @@
 import { createPortal } from 'react-dom';
+import { usePlatform } from '@/platform';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import styles from './index.module.less';
@@ -35,6 +36,8 @@ const ChatContainer = (props: IChatContainerProps) => {
 		onCancelRetry,
 		onAtBottomChange
 	} = props;
+	const { web } = usePlatform();
+	const [scrollDate, setScrollDate] = useState('');
 	const chatContainerRef = useRef<HTMLDivElement>(null);
 	const messagesWrapRef = useRef<HTMLDivElement>(null);
 	const [visibleRange, setVisibleRange] = useState({ start: 0, end: 20 });
@@ -190,6 +193,11 @@ const ChatContainer = (props: IChatContainerProps) => {
 			const relativeScrollTop = Math.max(0, container.scrollTop - listOffsetTop);
 
 			const anchorIndex = findHeightIndex(offsets, relativeScrollTop);
+			if (web) {
+				const date = allMessages[anchorIndex]?.created_at;
+				setScrollDate(date && relativeScrollTop > 30 && distanceToBottom > 20
+					? new Date(date).toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' }) : '');
+			}
 			const start = Math.max(0, anchorIndex - dynamicBuffer);
 			const bottom = relativeScrollTop + container.clientHeight + dynamicBuffer * ESTIMATE_ITEM_HEIGHT;
 			const end = Math.min(allMessages.length, findHeightIndex(offsets, bottom) + 1 + dynamicBuffer);
@@ -216,7 +224,7 @@ const ChatContainer = (props: IChatContainerProps) => {
 			if (frame) cancelAnimationFrame(frame);
 			container.removeEventListener('scroll', handleScroll);
 		};
-	}, [allMessages, offsets]);
+	}, [allMessages, offsets, web]);
 
 	// M5: 消息列表变更时清理缓存，避免跨会话污染与内存泄漏
 	useEffect(() => {
@@ -273,11 +281,15 @@ const ChatContainer = (props: IChatContainerProps) => {
 		const prev = allMessages[index - 1];
 		const prevTime = prev ? new Date(prev.created_at).getTime() : 0;
 		const curTime = message.created_at ? new Date(message.created_at).getTime() : 0;
-		const showTime = index === 0 || (index > 0 && curTime - prevTime > 5 * 60 * 1000);
+		const longGap = curTime - prevTime > 5 * 60 * 1000;
+		const showTime = index === 0 || (web
+			? new Date(curTime).toDateString() !== new Date(prevTime).toDateString()
+			: longGap);
 
 		const element = (
 			<div
 				key={cacheKey}
+				data-grouped={!longGap && !showTime && prev?.sender_id === message.sender_id}
 				data-message-index={index}
 				data-message-id={message.id}
 				className={styles.chat_item}
@@ -307,6 +319,7 @@ const ChatContainer = (props: IChatContainerProps) => {
 
 	return (
 		<div className={styles.chat_root}>
+			{scrollDate && <span className={styles.scrollDate}>{scrollDate}</span>}
 			<div ref={chatContainerRef} className={`${styles.chat_container}`}>
 				{props.summarySlot ? createPortal(<AIChatSummary historyMsg={allMessages} onSummaryComplete={setSummary} />, props.summarySlot) : null}
 				{summary && (
@@ -338,14 +351,14 @@ const ChatContainer = (props: IChatContainerProps) => {
 						回到底部
 					</button>
 				)}
-				<label className={styles.follow_toggle}>
+				{(!isAtBottom || !followNew) && <label className={styles.follow_toggle}>
 					<input
 						type="checkbox"
 						checked={followNew}
 						onChange={e => setFollowNew(e.target.checked)}
 					/>
 					<span>跟随新消息</span>
-				</label>
+				</label>}
 			</div>
 
 		</div>

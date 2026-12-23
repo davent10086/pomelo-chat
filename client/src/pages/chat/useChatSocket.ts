@@ -4,10 +4,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { IConnectParams } from './type';
 import type { IMessageItem } from '@/components/MessageShow/type';
 
-import { wsBaseURL } from '@/config';
+import { createChannel } from '@/services/channels';
 import { safeParse } from '@/utils/safe-parse';
-import { tokenStorage } from '@/utils/storage';
-import ReconnectingWebSocket from '@/utils/websocket';
+import type ReconnectingWebSocket from '@/utils/websocket';
 import request from '@/utils/request';
 import { mergeMessages } from '@/utils/message-merge';
 import { SendQueue } from './send-queue';
@@ -93,12 +92,7 @@ export const useChatSocket = ({ onError }: UseChatSocketOptions) => {
 			};
 			const controller = new AbortController();
 			syncController.current = controller;
-			const token = tokenStorage.getItem();
-			const ws = new ReconnectingWebSocket(
-				`${wsBaseURL}/message/connect_chat?room=${encodeURIComponent(connectParams.room)}&id=${connectParams.sender_id}&type=${connectParams.type}`,
-				undefined,
-				token ? ['pomelo-token', token] : undefined
-			);
+			const { ws } = createChannel({ ...connectParams, kind: 'conversation' });
 			queue.current = new SendQueue({
 				userId: Number(connectParams.sender_id),
 				room: connectParams.room,

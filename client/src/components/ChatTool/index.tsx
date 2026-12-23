@@ -1,5 +1,7 @@
-import { SmileOutlined, PictureOutlined, FolderOutlined, PhoneOutlined, VideoCameraOutlined } from '@ant-design/icons';
-import { Button, Spin, Tooltip } from 'antd';
+import { usePlatform } from '@/platform';
+import { createPortal } from 'react-dom';
+import { PaperClipOutlined, SendOutlined, SmileOutlined, PictureOutlined, FolderOutlined, PhoneOutlined, VideoCameraOutlined } from '@ant-design/icons';
+import { Button, Dropdown, Popover, Spin, Tooltip } from 'antd';
 import React, { ChangeEvent, forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 
 import { getGroupMembers } from './api';
@@ -10,9 +12,8 @@ import { ChatToolHandle, IChatToolProps, IMessageListItem, ISendMessage } from '
 
 import { EmojiList } from '@/assets/emoji';
 import { ChatIconList } from '@/assets/icons';
-import AudioModal from '@/components/AudioModal';
+import { CallModal } from '@/features/calls/CallModal';
 import { ICallReceiverInfo } from '@/components/AudioModal/type';
-import VideoModal from '@/components/VideoModal';
 import useShowMessage from '@/hooks/useShowMessage';
 import { HttpStatus } from '@/utils/constant';
 import { getFileSuffixByName } from '@/utils/File';
@@ -35,6 +36,25 @@ const ChatTool = forwardRef<ChatToolHandle, IChatToolProps>((props, ref) => {
 		saveSelection,
 		clearSent
 	} = useChatDraft(Number(user.id), curChatInfo.room, textareaRef);
+	const { web } = usePlatform();
+	useLayoutEffect(() => {
+		const field = textareaRef.current;
+		if (!web || !field) return;
+		const resize = () => {
+			field.style.height = 'auto';
+			field.style.height = Math.min(field.scrollHeight, 144) + 'px';
+		};
+		resize();
+		let width = field.clientWidth;
+		const observer = new ResizeObserver(() => {
+			if (field.clientWidth !== width) {
+				width = field.clientWidth;
+				resize();
+			}
+		});
+		observer.observe(field, { box: 'border-box' });
+		return () => observer.disconnect();
+	}, [web, inputValue]);
 	const [loading, setLoading] = useState(false);
 	const [uploadStatus, setUploadStatus] = useState('');
 	const uploading = useRef(false);
@@ -293,6 +313,21 @@ const ChatTool = forwardRef<ChatToolHandle, IChatToolProps>((props, ref) => {
 	return (
 		<div className={styles.chat_tool}>
 			<div className={styles.chat_tool_item}>
+				{web ? <>
+					<Popover trigger="click" placement="topLeft" content={emojiList}>
+						<button type="button" className="webIcon" aria-label="表情"><SmileOutlined /></button>
+					</Popover>
+					<NextStepSuggestions messages={recentMessages} scope={`${user.id}:${curChatInfo.room}`} onInsert={handleSuggestionClick} />
+					{props.callSlot && <Dropdown trigger={['click']} placement="topRight" menu={{ items: ChatIconList.slice(1, 3).map(item => ({
+						key: item.icon, icon: toolIcons[item.icon], label: item.text, onClick: () => handleIconClick(item.icon)
+					})) }}>
+						<button type="button" className="webIcon" aria-label="添加附件"><PaperClipOutlined /></button>
+					</Dropdown>}
+					{props.callSlot && createPortal(ChatIconList.slice(3).map(item =>
+						<Tooltip title={item.text} key={item.icon}>
+							<button className="webIcon" type="button" aria-label={item.text} onClick={() => handleIconClick(item.icon)}>{toolIcons[item.icon]}</button>
+						</Tooltip>), props.callSlot)}
+				</> : <>
 				<ul className={styles.leftIcons}>
 					{ChatIconList.slice(0, 3).map((item, index) => (
 						<Tooltip
@@ -327,6 +362,7 @@ const ChatTool = forwardRef<ChatToolHandle, IChatToolProps>((props, ref) => {
 						</Tooltip>
 					))}
 				</ul>
+				</>}
 				<input
 					type="file"
 					multiple
@@ -348,19 +384,20 @@ const ChatTool = forwardRef<ChatToolHandle, IChatToolProps>((props, ref) => {
 				<Spin spinning={loading} tip={uploadStatus || '正在发送中...'}>
 					<textarea
 						ref={textareaRef}
+						rows={web ? 1 : undefined}
 						onChange={e => changeInputValue(e)}
 						onKeyDown={handleKeyDown}
 						onSelect={saveSelection}
 						onBlur={saveSelection}
 						value={inputValue}
-						placeholder="输入消息，Enter 发送，Shift + Enter 换行"
+						placeholder={web ? "输入消息…" : "输入消息，Enter 发送，Shift + Enter 换行"}
 						aria-label="消息输入框"
 					></textarea>
 				</Spin>
 			</div>
 			<div className={styles.chat_tool_btn}>
-				<Button type="primary" disabled={loading} onClick={handleSendTextMessage}>
-					发送
+				<Button type="primary" aria-label="发送" disabled={loading} onClick={handleSendTextMessage}>
+					{web ? <SendOutlined /> : '发送'}
 				</Button>
 			</div>
 			{showSuggestions && suggestions.length > 0 && (
@@ -392,7 +429,7 @@ const ChatTool = forwardRef<ChatToolHandle, IChatToolProps>((props, ref) => {
 				</div>
 			)}
 			{openAudioModal && callReceiverList.length && (
-				<AudioModal
+				<CallModal
 					openmodal={openAudioModal}
 					handleModal={handleAudioModal}
 					status="initiate"
@@ -401,7 +438,7 @@ const ChatTool = forwardRef<ChatToolHandle, IChatToolProps>((props, ref) => {
 				/>
 			)}
 			{openVideoModal && callReceiverList.length && (
-				<VideoModal
+				<CallModal video
 					openmodal={openVideoModal}
 					handleModal={handleVideoModal}
 					status="initiate"

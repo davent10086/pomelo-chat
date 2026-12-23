@@ -207,7 +207,7 @@ test("lost ACK survives refresh, offline messages recover once, search locates o
   await page.waitForTimeout(700); // Beyond the 300 ms read-receipt debounce.
   expect(readReports).toBe(0);
   await page.getByRole("button", { name: "返回最新消息", exact: true }).click();
-  await search.getByRole("button", { name: "关闭搜索" }).click();
+  await page.getByRole("button", { name: "关闭搜索" }).click();
   await expect(
     page.locator("[data-message-index]").getByText("seed-64", { exact: true }),
   ).toBeVisible();
@@ -516,9 +516,9 @@ test("switching conversations isolates delayed history, assistant streams and ta
       })
       .catch(() => undefined);
   });
-  await page.getByRole("button", { name: "打开 Copilot", exact: true }).click();
+  await page.getByRole("button", { name: "打开助手工具", exact: true }).click();
   const panel = page.getByRole("complementary", {
-    name: "AI Copilot 助手面板",
+    name: "柚子助手工具面板",
   });
   await panel.getByRole("tab", { name: "待办", exact: true }).click();
   await panel.getByLabel("选择聊天会话").selectOption(room);
@@ -611,7 +611,7 @@ test("conversation drafts survive switching and refresh; filters and assistant p
     ]),
   ).toEqual([4, 4]);
 
-  const filter = page.getByLabel("搜索会话或联系人");
+  const filter = page.getByLabel("搜索会话、账号或最新消息");
   await filter.fill(b.username.toUpperCase());
   await expect(page.locator(`[id="chatList_${room}"]`)).toBeVisible();
   await expect(page.locator(`[id="chatList_${otherRoom}"]`)).toHaveCount(0);
@@ -672,9 +672,9 @@ test("conversation drafts survive switching and refresh; filters and assistant p
     page.locator("[data-message-index]").getByText(/界面回归回答/),
   ).toBeVisible();
   await expect(input).toHaveValue("回答生成期间写的新草稿");
-  await page.getByRole("button", { name: "打开 Copilot", exact: true }).click();
+  await page.getByRole("button", { name: "打开助手工具", exact: true }).click();
   const panel = page.getByRole("complementary", {
-    name: "AI Copilot 助手面板",
+    name: "柚子助手工具面板",
   });
   await expect(
     panel.getByRole("tab", { name: "回复", exact: true }),
@@ -789,7 +789,7 @@ test.describe("touch chat interactions", () => {
       ),
     ).toBe(true);
     await page.getByRole("button", { name: "会话列表", exact: true }).tap();
-    await expect(page.getByLabel("搜索会话或联系人")).toBeVisible();
+    await expect(page.getByLabel("搜索会话、账号或最新消息")).toBeVisible();
     await page.screenshot({
       path: test.info().outputPath("mobile-conversations.png"),
     });

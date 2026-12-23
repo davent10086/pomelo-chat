@@ -42,6 +42,7 @@ test('accepted AI questions clear immediately and late completion preserves iden
     await input.fill('你玩不玩原神');
     await input.press('Enter');
     await expect.poll(() => calls).toBe(1);
+    await expect(page.getByText('正在准备回答', { exact: true })).toBeVisible();
     await expect(input).toHaveValue('');
     // Retyping the same text is a new draft; rejected submissions must keep it.
     await input.fill('你玩不玩原神');
@@ -50,6 +51,7 @@ test('accepted AI questions clear immediately and late completion preserves iden
     expect(calls).toBe(1);
     release();
     await expect(page.locator('[data-message-index]').getByText('已完成的 AI 回答', { exact: true })).toBeVisible();
+    await expect(page.getByText('正在准备回答', { exact: true })).toHaveCount(0);
     await expect(input).toHaveValue('你玩不玩原神');
   } finally { release(); await api.dispose(); }
 });
@@ -159,8 +161,8 @@ test("assistant actions preserve task selection, query uncertain writes and retr
   try {
     await login(page, a, room);
     await page.locator(`[id="chatList_ai_${a.info.id}"]`).click();
-    await page.getByRole("button", { name: "打开 Copilot", exact: true }).click();
-    const panel = page.getByRole("complementary", { name: "AI Copilot 助手面板" });
+    await page.getByRole("button", { name: "打开助手工具", exact: true }).click();
+    const panel = page.getByRole("complementary", { name: "柚子助手工具面板" });
     await panel.getByRole("tab", { name: "待办", exact: true }).click();
     await panel.getByLabel("选择聊天会话").selectOption(room);
     await panel.getByRole("button", { name: "整理事项" }).click();
@@ -226,10 +228,61 @@ test('suggestion chips and Copilot use one scoped cursor insertion path', async 
     await expect(input).toHaveValue('');
     await input.fill('提问');
     await input.press('Enter');
-    await page.getByRole('button', { name: '打开 Copilot', exact: true }).click();
-    await page.getByRole('complementary', { name: 'AI Copilot 助手面板' }).getByRole('button', { name: '面板建议', exact: true }).click();
+    await page.getByRole('button', { name: '打开助手工具', exact: true }).click();
+    await page.getByRole('complementary', { name: '柚子助手工具面板' }).getByRole('button', { name: '面板建议', exact: true }).click();
     await expect(input).toHaveValue('面板建议');
     await page.locator(`[id="chatList_${room}"]`).click();
     await expect(input).toHaveValue('A统一建议统一建议B');
+  } finally { await api.dispose(); }
+});
+
+test('assistant activity follows concurrent tools without replacing streamed text or persisting notices', async ({ page }) => {
+  const { api, a } = await setup();
+  try {
+    await login(page, a);
+    await page.locator('[id="chatList_ai_' + a.info.id + '"]').click();
+    await page.evaluate(() => {
+      const original = window.fetch;
+      window.fetch = (url, options) => {
+        if (!String(url).endsWith('/assistant/agent/stream')) return original(url, options);
+        const stream = new ReadableStream({
+          start(controller) {
+            window.addEventListener('assistant-frame', event => {
+              const frame = (event as CustomEvent<string>).detail;
+              if (frame) controller.enqueue(new TextEncoder().encode(frame));
+              else controller.close();
+            });
+          }
+        });
+        return Promise.resolve(new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } }));
+      };
+    });
+    const emit = (frame: string) => page.evaluate(detail => {
+      window.dispatchEvent(new CustomEvent('assistant-frame', { detail }));
+    }, frame);
+    const tool = (type: string, tool: string) => emit('event: agent\ndata: ' + JSON.stringify({ type, tool }) + '\n\n');
+    const input = page.getByLabel('消息输入框');
+    await input.fill('查看记录并整理待办');
+    await input.press('Enter');
+    const message = page.locator('[data-message-index]').last();
+    await expect(message).toContainText('正在准备回答');
+    await tool('tool_started', 'search_messages');
+    await expect(message).toContainText('正在查找聊天记录');
+    await tool('tool_started', 'extract_todos');
+    await expect(message).toContainText('正在整理待办（2 项并行）');
+    await tool('tool_completed', 'extract_todos');
+    await expect(message).toContainText('正在查找聊天记录');
+    await tool('tool_completed', 'search_messages');
+    await emit('event: delta\ndata: {"delta":"找到三项"}\n\n');
+    await expect(message).toContainText('找到三项');
+    await expect(message.getByRole('status')).toHaveCount(0);
+    await tool('tool_started', 'mcp_private_name');
+    await expect(message).toContainText('正在调用外部工具');
+    await expect(message).toContainText('找到三项');
+    await expect(message).not.toContainText('mcp_private_name');
+    await emit('data: {"content":"找到三项待办","actions":[]}\n\ndata: [DONE]\n\n');
+    await emit('');
+    await expect(message).toContainText('找到三项待办');
+    await expect(message.getByRole('status')).toHaveCount(0);
   } finally { await api.dispose(); }
 });

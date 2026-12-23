@@ -1,3 +1,4 @@
+import TaskChange, { changeLabel } from './TaskChange';
 import { Button, Empty, Switch, Tabs } from 'antd';
 
 import styles from './index.module.less';
@@ -14,6 +15,8 @@ import type {
 import type { IMessageListItem } from '@/components/ChatTool/type';
 
 interface AgentPanelProps {
+	review?: React.ReactNode;
+	onTasksOpen?: () => void;
 	result: AgentReplyResult | null;
 	liveEvents: AgentEvent[];
 	streaming: boolean;
@@ -44,6 +47,8 @@ interface AgentPanelProps {
 }
 
 const AgentPanel = ({
+	review,
+	onTasksOpen,
 	result,
 	liveEvents,
 	streaming,
@@ -74,7 +79,8 @@ const AgentPanel = ({
 }: AgentPanelProps) => {
 	const hasReplySuggestions = !!result?.replySuggestions?.length;
 	const hasTodos = !!result?.todos?.length;
-	const hasDraft = !!result?.draftMessage;
+	const hasDraft =
+		!!result?.draftMessage && !result.actions?.some(action => action.type === 'send_message');
 	const hasAgentTrace = !!result?.agentTrace?.length;
 	const hasToolTrace = !!result?.toolTrace?.length;
 	const hasAgentSteps = !!result?.agentSteps?.length;
@@ -97,12 +103,14 @@ const AgentPanel = ({
 
 	return (
 		<div className={styles.agentPanelContent}>
-			<div className={styles.agentToolbar}>
-				<div>
-					<div className={styles.agentPanelTitle}>AI Copilot</div>
-					<div className={styles.agentPanelSubtitle}>查看回复，按需处理待办与记忆</div>
+			{!review && (
+				<div className={styles.agentToolbar}>
+					<div>
+						<div className={styles.agentPanelTitle}>柚子助手</div>
+						<div className={styles.agentPanelSubtitle}>查看回复，按需处理待办与记忆</div>
+					</div>
 				</div>
-			</div>
+			)}
 			<div role="status" className={styles.taskHint}>
 				{streaming
 					? '正在生成回答…'
@@ -113,28 +121,57 @@ const AgentPanel = ({
 			{confirmableActions.map(action => (
 				<div className={styles.agentSection} key={action.confirmationId}>
 					<div className={styles.agentTitle}>
-						{action.type === 'create_tasks'
-							? '待办操作'
-							: action.type === 'external_mcp'
-								? '外部工具操作'
-								: action.type === 'save_memory'
-									? '保存记忆'
-									: '草稿发送'}
+						{action.type === 'change_task'
+							? '变更个人待办'
+							: action.type === 'create_tasks'
+								? '待办操作'
+								: action.type === 'external_mcp'
+									? '外部工具操作'
+									: action.type === 'save_memory'
+										? '保存记忆'
+										: '草稿发送'}
 						：{actionStatusLabels[action.status || 'pending']}
 					</div>
-					{action.type === 'save_memory' && <><p>以下内容由助手从对话中提取。请检查准确性，保存后将用于后续回答。</p><blockquote>{String(action.payload.content || '')}</blockquote></>}
+					{action.type === 'change_task' && <TaskChange action={action} />}
+					{action.type === 'send_message' && (
+						<p>
+							发送给 {String(action.payload.name || action.payload.room)} ·{' '}
+							{String(action.payload.receiverId || '')}
+							<br />
+							{String(action.payload.content)}
+						</p>
+					)}
+					{action.type === 'save_memory' && (
+						<>
+							<p>以下内容由助手从对话中提取。请检查准确性，保存后将用于后续回答。</p>
+							<blockquote>{String(action.payload.content || '')}</blockquote>
+						</>
+					)}
 					<ActionControls
 						status={action.status || 'pending'}
 						busy={pendingActionId === action.confirmationId}
 						retryable={action.retryable}
-						confirmLabel={
+						executingLabel={
 							action.type === 'create_tasks'
-								? '确认创建'
-								: action.type === 'external_mcp'
-									? '确认执行'
-									: action.type === 'save_memory'
-										? '确认保存'
-										: '确认发送'
+								? '正在创建待办…'
+								: action.type === 'save_memory'
+									? '正在保存记忆…'
+									: action.type === 'send_message'
+										? '正在发送消息…'
+										: action.type === 'external_mcp'
+											? '正在执行外部操作…'
+											: undefined
+						}
+						confirmLabel={
+							action.type === 'change_task'
+								? changeLabel(action)
+								: action.type === 'create_tasks'
+									? '确认创建'
+									: action.type === 'external_mcp'
+										? '确认执行'
+										: action.type === 'save_memory'
+											? '确认保存'
+											: '确认发送'
 						}
 						onConfirm={() => onConfirmAction(action)}
 						onCancel={() => onCancelAction(action)}
@@ -145,11 +182,14 @@ const AgentPanel = ({
 
 			<Tabs
 				defaultActiveKey="reply"
+				onChange={key => {
+					if (key === 'tasks') onTasksOpen?.();
+				}}
 				items={[
 					{
 						key: 'reply',
-						label: '回复',
-						children: (
+						label: review ? '回顾与回复' : '回复',
+						children: review || (
 							<>
 								{result?.content && (
 									<section className={styles.agentSection} aria-label="当前回答">
@@ -327,6 +367,7 @@ const AgentPanel = ({
 											status={taskActionStatus?.status || 'pending'}
 											busy={pendingActionId === taskCandidateResult.action.confirmationId}
 											confirmLabel="确认保存所选"
+											executingLabel="正在保存所选待办…"
 											queryLabel="查询结果／重试确认"
 											canConfirm={selectedTaskIndexes.length > 0}
 											showStatus

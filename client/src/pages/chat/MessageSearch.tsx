@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Input, Select } from 'antd';
-import request from '@/utils/request';
+import { searchMessages } from '@/services/message-search';
 import styles from './index.module.less';
 import type { IMessageItem } from '@/components/MessageShow/type';
 import type { MessageType } from '@/components/ChatTool/type';
 
 export default function MessageSearch({
+	inline,
 	room,
 	type,
 	messages,
 	onLocate,
 	onClose
 }: {
+	inline?: boolean;
 	room: string;
 	type: 'private' | 'group';
 	messages: IMessageItem[];
@@ -71,26 +73,17 @@ export default function MessageSearch({
 		setLoading(true);
 		setError('');
 		try {
-			const res = await request.get<{ messages: IMessageItem[]; hasMore: boolean }>(
-				'/message/search',
-				{
-					params: {
-						...JSON.parse(filters),
-						since: since || undefined,
-						until: until || undefined,
-						limit: 20,
-						beforeId: more ? results.at(-1)?.id : undefined
-					},
-					signal: abort.current.signal
-				}
-			);
+			const page = await searchMessages({
+				room, type, query: query.trim(), senderId, mediaType,
+				since: since || undefined, until: until || undefined,
+				beforeId: more ? results.at(-1)?.id : undefined
+			}, abort.current.signal);
 			if (version !== revision.current) return;
-			if (res.data.code !== 200) throw new Error('搜索失败');
 			setResults(previous =>
-				more ? [...previous, ...res.data.data.messages] : res.data.data.messages
+				more ? [...previous, ...page.messages] : page.messages
 			);
-			setHasMore(res.data.data.hasMore);
-			if (!res.data.data.messages.length && !more) setError('没有找到符合条件的消息');
+			setHasMore(page.hasMore);
+			if (!page.messages.length && !more) setError('没有找到符合条件的消息');
 		} catch {
 			if (version === revision.current) setError('搜索失败，请检查条件或重试');
 		} finally {
@@ -99,8 +92,7 @@ export default function MessageSearch({
 	};
 	return (
 		<aside aria-label="聊天记录搜索" className={styles.messageSearch}>
-			<Button onClick={onClose}>关闭搜索</Button>
-			<h3>搜索聊天记录</h3>
+			{!inline && <><Button onClick={onClose}>关闭搜索</Button><h3>搜索聊天记录</h3></>}
 			<Input
 				aria-label="聊天记录关键词"
 				placeholder="正文关键词"
@@ -174,7 +166,7 @@ export default function MessageSearch({
 					type="button"
 					onClick={event => {
 						onLocate(item.id!);
-						const body = event.currentTarget.closest('aside')?.parentElement;
+						const body = event.currentTarget.closest(inline ? 'section' : 'aside')?.parentElement;
 						if (body && body.clientWidth <= 840) onClose();
 					}}
 					style={{ display: 'block', width: '100%', textAlign: 'left', marginTop: 12, padding: 8 }}

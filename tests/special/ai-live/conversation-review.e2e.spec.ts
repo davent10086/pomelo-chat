@@ -59,6 +59,7 @@ test('real model reviews persisted chat, cites sources, answers and drafts throu
 			console.log(`[ai-live-review] ${step}: ${Date.now() - start}ms`);
 			return result;
 		};
+		await page.getByRole('button', { name: '打开柚子助手', exact: true }).click();
 		await page.getByRole('button', { name: '帮我跟上', exact: true }).click();
 		const panel = page.getByRole('dialog', { name: /会话回顾/ });
 		const review = await measure('review', () => panel.getByRole('button', { name: '开始回顾' }).click());
@@ -68,6 +69,7 @@ test('real model reviews persisted chat, cites sources, answers and drafts throu
 		expect(review.questions.map(item => item.text).join('\n')).toContain('灰度');
 		await panel.getByRole('button', { name: /查看来源消息/ }).first().click();
 		await expect(page.getByRole('button', { name: '返回最新消息', exact: true })).toBeVisible();
+		await page.getByRole('button', { name: '打开柚子助手', exact: true }).click();
 		await page.getByRole('button', { name: '帮我跟上', exact: true }).click();
 		await panel.getByLabel('会话回顾追问').fill('最终何时上线，为什么？');
 		const answer = await measure('followup', () => panel.getByRole('button', { name: /提\s*问/ }).click());

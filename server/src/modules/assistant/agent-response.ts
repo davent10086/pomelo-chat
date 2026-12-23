@@ -1,3 +1,4 @@
+import { taskChangeSchema } from './task-change';
 import { z } from 'zod';
 import { memorySaveSchema } from './tools/memory-contracts';
 import type { AgentAction } from './actions';
@@ -62,6 +63,7 @@ export const parseAgentInvocation = (value: unknown): AgentInvocation => {
 };
 
 export const AgentResponseSchema = z.object({
+	taskChange:taskChangeSchema.optional().describe('仅当用户明确要求修改、完成、重新打开或删除一条已查到的个人待办，使用 search_tasks 返回的实际 id。不要同时创建新待办。'),
 	content: z.string().describe('给用户看的自然语言回答，简洁说明本次结果'),
 	summary: z.string().optional().describe('如果用户要求总结聊天，在这里放总结'),
 	todos: z
@@ -275,6 +277,7 @@ export const normalizeStructuredResponse = (
 				.slice(0, 5)
 				.map(item => sanitizeContent(item.trim()))
 		: [],
+	taskChange:value?.taskChange,
 	draftMessage: value?.draftMessage ? sanitizeContent(value.draftMessage) : undefined,
 	memorySuggestion: value?.memorySuggestion?.content
 		? {

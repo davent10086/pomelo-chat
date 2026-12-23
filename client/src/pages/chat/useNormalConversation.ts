@@ -16,7 +16,8 @@ export function useNormalConversation(
 	const session = useChatSocket({ onError });
 	const history = useHistoryView(room, type, onError);
 	const { locate: locateHistory, reset: resetHistory } = history;
-	const [searchOpen, setSearchOpen] = useState(false);
+	const [panel, setPanel] = useState<'assistant' | 'review' | 'search' | 'details'>();
+	const searchOpen = panel === 'search';
 	const [bottomState, setBottomState] = useState<{ room?: string; type?: string; value: boolean }>({
 		value: false
 	});
@@ -26,10 +27,10 @@ export function useNormalConversation(
 	);
 	const { openConversation, leaveConversation } = session;
 	useEffect(() => {
-		if (!session.synchronized) { resetHistory(); setSearchOpen(false); }
+		if (!session.synchronized) { resetHistory(); setPanel(undefined); }
 	}, [session.synchronized, resetHistory]);
 	useEffect(() => {
-		setSearchOpen(false);
+		setPanel(undefined);
 		if (room) openConversation({ room, type, sender_id: String(userId) });
 		return leaveConversation;
 	}, [room, type, userId, openConversation, leaveConversation]);
@@ -55,7 +56,7 @@ export function useNormalConversation(
 			bottomState.room === room &&
 			bottomState.type === type &&
 			bottomState.value &&
-			!searchOpen &&
+			!panel &&
 			!view &&
 			!history.loading
 	);
@@ -88,7 +89,7 @@ export function useNormalConversation(
 	const leave = useCallback(() => {
 		leaveConversation();
 		resetHistory();
-		setSearchOpen(false);
+		setPanel(undefined);
 		setBottomState({ value: false });
 	}, [leaveConversation, resetHistory]);
 	return {
@@ -102,8 +103,9 @@ export function useNormalConversation(
 		hasMoreHistory: view ? view.hasBefore : session.hasMoreHistory,
 		loading: history.loading || session.historyLoading,
 		searchOpen,
-		toggleSearch: () => setSearchOpen(value => !value),
-		closeSearch: () => setSearchOpen(false),
+		panel, setPanel,
+		toggleSearch: () => setPanel(value => value === 'search' ? undefined : 'search'),
+		closePanel: () => setPanel(undefined),
 		onAtBottom,
 		locate: history.locate,
 		returnToLatest: history.reset,

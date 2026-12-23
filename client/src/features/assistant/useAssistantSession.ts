@@ -1,4 +1,6 @@
+import { planReview, type Selection } from './reviewScope';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { updateActivity } from '@/components/AssistantActivity';
 import {
 	useAiAssistant,
 	getAiAvatar,
@@ -38,6 +40,7 @@ export function useAssistantSession(
 	const [agentStreaming, setAgentStreaming] = useState(false);
 	const activeAgentStream = useRef<string>();
 	const streamAbort = useRef<AbortController>();
+	const previousReview = useRef<Selection>();
 	const { aiHistory, appendAiHistory, setAiHistory, generateReply } = useAiAssistant(user);
 
 	const [messages, setMessages] = useState<IMessageItem[]>([]);
@@ -71,20 +74,23 @@ export function useAssistantSession(
 						: previous.toolTrace
 			};
 		});
-		if (status.status === 'completed' && action.type === 'create_tasks') await tasks.refresh();
+		if (status.status === 'completed' && ['create_tasks', 'change_task'].includes(action.type))
+			await tasks.refresh();
 		if (status.status === 'completed' && action.type === 'save_memory' && memoryModalOpen)
 			await memory.refresh();
 	};
 	const confirmAgentAction = (action: AgentAction) =>
 		actions.run(action, 'confirm', status => applyAgentStatus(action, status), {
 			success:
-				action.type === 'create_tasks'
-					? 'Tasks created'
-					: action.type === 'external_mcp'
-						? 'Operation completed'
-						: action.type === 'save_memory'
-							? '记忆已保存'
-							: 'Message sent'
+				action.type === 'change_task'
+					? '待办已更新'
+					: action.type === 'create_tasks'
+						? 'Tasks created'
+						: action.type === 'external_mcp'
+							? 'Operation completed'
+							: action.type === 'save_memory'
+								? '记忆已保存'
+								: 'Message sent'
 		});
 	const checkAgentAction = (action: AgentAction) =>
 		actions.run(action, 'query', status => applyAgentStatus(action, status), {
@@ -130,16 +136,29 @@ export function useAssistantSession(
 			clientMsgId: streamId,
 			sender_id: 0,
 			receiver_id: user.id,
-			content: '正在思考…',
+			content: '',
 			room: curChatInfo!.room,
 			avatar: AI_AVATAR,
 			type: 'text',
 			file_size: null,
 			created_at: new Date()
 		};
-		setMessages(prev => [...prev, aiMsg]);
+		setMessages(prev => [...prev, { ...aiMsg, assistantActivity: [] }]);
 		try {
+			const previous = previousReview.current;
+			const plan = planReview(String(message.content), previous);
+			previousReview.current = undefined;
 			const reply = await generateReply(String(message.content), contextMessages, {
+				reference: agentResult?.selected || {
+					receiverId: agentResult?.resolvedTarget?.receiverId,
+					type: agentResult?.resolvedTarget?.type,
+					suggestions: agentResult?.replySuggestions,
+					draft: agentResult?.draftMessage,
+					room:
+						agentResult?.resolvedTarget?.room ||
+						(previous?.rooms.length === 1 ? previous.rooms[0].room : undefined)
+				},
+				review: plan ? { plan, previous } : undefined,
 				throwOnError: true,
 				signal: streamAbort.current.signal,
 				room: curChatInfo!.room,
@@ -149,28 +168,28 @@ export function useAssistantSession(
 				memoryEnabled,
 				onDelta: text => {
 					if (activeAgentStream.current !== streamId) return;
-					hasTextDelta = true;
+					hasTextDelta = !!text;
 					setMessages(prev =>
-						prev.map(item =>
-							item.clientMsgId === streamId ? { ...item, content: text || '正在思考…' } : item
-						)
+						prev.map(item => (item.clientMsgId === streamId ? { ...item, content: text } : item))
 					);
 				},
 				onEvent: event => {
-					if (activeAgentStream.current !== streamId || !event.tool) return;
-					setLiveAgentEvents(prev => [...prev, event].slice(-40));
-					if (!hasTextDelta && event.type === 'tool_started') {
-						setMessages(prev =>
-							prev.map(item =>
-								item.clientMsgId === streamId
-									? { ...item, content: `正在调用工具：${event.tool}…` }
-									: item
-							)
-						);
-					}
+					if (activeAgentStream.current !== streamId) return;
+					if (event.tool) setLiveAgentEvents(prev => [...prev, event].slice(-40));
+					setMessages(prev =>
+						prev.map(item =>
+							item.clientMsgId === streamId
+								? {
+										...item,
+										assistantActivity: updateActivity(item.assistantActivity || [], event)
+									}
+								: item
+						)
+					);
 				}
 			});
 			if (activeAgentStream.current !== streamId) return;
+			previousReview.current = reply.selection;
 			const replyText = reply.text;
 			if (activeAgentStream.current === streamId) {
 				setAgentResult(reply);
@@ -179,7 +198,7 @@ export function useAssistantSession(
 					setPanelOpen(true);
 			}
 			setMessages(prev =>
-				prev.map(item => (item.clientMsgId === streamId ? { ...item, content: replyText } : item))
+				prev.map(item => (item.clientMsgId === streamId ? { ...aiMsg, content: replyText } : item))
 			);
 			appendAiHistory({ ...aiMsg, content: replyText });
 			onPreview(curChatInfo.room, replyText);
@@ -193,6 +212,7 @@ export function useAssistantSession(
 						? {
 								...item,
 								status: 'failed',
+								assistantActivity: undefined,
 								failureReason: reason,
 								content: hasTextDelta
 									? item.content
@@ -212,6 +232,7 @@ export function useAssistantSession(
 	};
 
 	const leave = useCallback(() => {
+		previousReview.current = undefined;
 		request.invalidate();
 		resetTasks();
 		resetMemory();
@@ -267,6 +288,7 @@ export function useAssistantSession(
 		memoryModalOpen,
 		memoryList: memory.memoryList,
 		memoryLoading: memory.memoryLoading,
+		refreshTasks: tasks.refresh,
 		assistantTasks: tasks.assistantTasks,
 		taskLoading: tasks.taskLoading,
 		pendingActionId: actions.pendingActionId,

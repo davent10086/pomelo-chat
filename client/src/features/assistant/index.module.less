@@ -1,0 +1,308 @@
+@import '@/assets/styles/variables.less';
+
+.agentPanelContent {
+	min-width: 0;
+}
+
+
+.agentToolbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.12rem;
+	margin-bottom: 0.1rem;
+	font-size: 0.12rem;
+}
+
+.agentPanelTitle {
+	font-size: 0.17rem;
+	font-weight: 600;
+	color: var(--ink);
+}
+
+.agentPanelSubtitle {
+	margin-top: 0.03rem;
+	font-size: 0.11rem;
+	color: var(--muted);
+}
+
+.workflow {
+	display: flex;
+	align-items: center;
+	gap: 0.04rem;
+	min-width: 0;
+	overflow-x: auto;
+	white-space: nowrap;
+	margin-bottom: 0.12rem;
+}
+
+.workflowItem {
+	border: 1px solid fade(@primary-antd-color, 30%);
+	background: fade(@primary-antd-color, 8%);
+	color: @primary-antd-color;
+	border-radius: 4px;
+	padding: 0.025rem 0.06rem;
+}
+
+.workflowArrow {
+	color: var(--muted);
+}
+
+.memoryControls {
+	flex: 0 0 auto;
+	display: flex;
+	align-items: center;
+	gap: 0.06rem;
+	color: var(--muted);
+}
+
+.agentEmpty {
+	padding: 0.2rem 0;
+}
+
+.agentSection {
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	min-width: 0;
+	gap: 0.08rem;
+	margin-bottom: 0.14rem;
+
+	select {
+		width: 100%;
+	}
+}
+
+.agentTitle {
+	color: var(--muted);
+	font-size: 0.12rem;
+}
+
+.agentChips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.06rem;
+}
+
+.actionControls {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.06rem;
+}
+
+.taskHint {
+	color: var(--muted);
+	font-size: 0.12rem;
+}
+
+.agentDraft {
+	max-width: 100%;
+	border: 1px solid var(--line);
+	background: var(--surface);
+	color: var(--ink);
+	border-radius: 4px;
+	padding: 0.04rem 0.08rem;
+	font-size: 0.12rem;
+	text-align: left;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	cursor: pointer;
+}
+
+.todoList {
+	display: flex;
+	flex-direction: column;
+	gap: 0.06rem;
+}
+
+.todoItem {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.04rem;
+	max-width: 100%;
+	border: 1px solid fade(@primary-antd-color, 30%);
+	background: fade(@primary-antd-color, 8%);
+	border-radius: 4px;
+	padding: 0.04rem 0.08rem;
+	font-size: 0.12rem;
+	overflow-wrap: anywhere;
+
+	> span {
+		min-width: 0;
+	}
+
+	em {
+		color: var(--muted);
+		font-style: normal;
+	}
+}
+
+.traceSection {
+	align-items: flex-start;
+}
+
+.traceList {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.05rem;
+	min-width: 0;
+}
+
+.taskCandidateItem {
+	flex-direction: column;
+	align-items: stretch;
+
+	label {
+		display: flex;
+		align-items: flex-start;
+		gap: 0.06rem;
+		min-width: 0;
+	}
+
+	input {
+		flex: 0 0 auto;
+		margin-top: 0.02rem;
+	}
+
+	button {
+		max-width: 100%;
+		text-align: left;
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+}
+
+.agentTraceItem,
+.toolTraceItem {
+	flex: 0 0 auto;
+	border-radius: 4px;
+	padding: 0.025rem 0.06rem;
+	font-size: 0.11rem;
+	line-height: 1.4;
+	white-space: nowrap;
+}
+
+.agentTraceItem {
+	border: 1px solid fade(@primary-antd-color, 30%);
+	background: fade(@primary-antd-color, 10%);
+	color: @primary-antd-color;
+}
+
+.toolTraceItem {
+	border: 1px solid var(--line);
+	background: var(--surface);
+	color: var(--muted);
+}
+
+.traceStatus_success {
+	border-color: fade(@primary-antd-color, 40%);
+	background: fade(@primary-antd-color, 12%);
+	color: @primary-antd-color;
+}
+
+.traceStatus_skipped {
+	border-color: @primary-border_bg-color;
+	background: fade(@font-color-lightest, 8%);
+	color: var(--muted);
+}
+
+.traceStatus_error {
+	border-color: fade(#ff4d4f, 35%);
+	background: fade(#ff4d4f, 8%);
+	color: #cf1322;
+}
+
+.traceStatus_planned {
+	border-color: fade(#3390EC, 30%);
+	background: fade(#3390EC, 8%);
+	color: #3390EC;
+}
+.memoryHeader {
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 16px;
+margin-bottom: 12px;
+color: var(--muted);
+font-size: 13px;
+}
+
+.memoryList {
+max-height: 360px;
+overflow: auto;
+}
+
+.memoryEmpty {
+padding: 24px 0;
+text-align: center;
+color: var(--muted);
+}
+
+.memoryItem {
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 12px;
+padding: 10px 0;
+border-bottom: 1px solid var(--line);
+
+div {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+}
+
+strong {
+	color: @primary-antd-color;
+	font-size: 12px;
+}
+
+span {
+	color: var(--ink);
+	font-size: 13px;
+	word-break: break-word;
+}
+}
+
+
+.agentAnswer { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; margin: 0; }
+.agentDetails {
+    margin-top: 16px;
+    border-top: 1px solid var(--line);
+    padding-top: 12px;
+    summary { cursor: pointer; font-size: 13px; padding: 8px 0; color: var(--muted); }
+    summary:focus-visible { outline: 2px solid @primary-antd-color; }
+}
+
+
+.messageDraftForm {
+	label {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+	}
+	textarea, select {
+		box-sizing: border-box;
+		width: 100%;
+		max-width: 100%;
+		padding: 6px 8px;
+		border: 1px solid var(--line);
+		border-radius: 6px;
+		font: inherit;
+		color: var(--ink);
+		background: var(--surface);
+	}
+	textarea { resize: vertical; }
+}
+
+:global(.pomeloWeb) {
+	.agentPanelContent {
+		select, textarea, .agentDraft { color: var(--ink); background: var(--soft); border: 1px solid var(--line); padding: 7px; border-radius: 8px; }
+		.agentSection { gap: 12px; }
+	}
+}

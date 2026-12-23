@@ -1,3 +1,4 @@
+import { previewChange, taskChangeSchema } from './task-change';
 export interface ConfirmActionInput {
 	confirmationId?: unknown;
 	taskIndexes?: unknown;
@@ -60,7 +61,12 @@ export const prepareMessage = async (
 };
 
 export type PendingActionType =
-	'create_tasks' | 'send_message' | 'external_mcp' | 'save_memory' | 'forget_memory';
+	| 'change_task'
+	| 'create_tasks'
+	| 'send_message'
+	| 'external_mcp'
+	| 'save_memory'
+	| 'forget_memory';
 
 export interface AgentAction {
 	type: PendingActionType | 'reply_suggestion';
@@ -177,6 +183,10 @@ export const createPendingAction = async (
 	type: PendingActionType,
 	payload: Record<string, unknown>
 ): Promise<AgentAction> => {
+	if (type === 'change_task') {
+		const change = taskChangeSchema.parse(payload);
+		payload = previewChange(await repository.ownedTaskSnapshot(userId, change.id), change);
+	}
 	if (type === 'save_memory') {
 		const parsed = memorySaveSchema.safeParse(payload);
 		if (!parsed.success) throw new Error('Invalid memory proposal');
@@ -312,6 +322,8 @@ const executePendingAction = async (
 	action: PendingAction,
 	selection?: unknown
 ): Promise<Record<string, unknown>> => {
+	if (action.type === 'change_task')
+		return repository.applyTaskChange(action.id, action.userId, action.payload);
 	if (action.type === 'create_tasks')
 		return createTasks(action.userId, action.payload, action.id, selection);
 	if (action.type === 'save_memory') {
@@ -443,7 +455,7 @@ export const confirmAction = async (
 			status: 'executing'
 		};
 		const result = await executePendingAction(action, selection);
-		if (action.type !== 'forget_memory')
+		if (action.type !== 'forget_memory' && action.type !== 'change_task')
 			await repository.completeAction([JSON.stringify(result), confirmationId, userId]);
 		try {
 			await saveActionResult(confirmationId, userId, result, action.expiresAt);

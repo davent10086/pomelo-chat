@@ -139,6 +139,7 @@ export default function MessageDraft({
 						busy={!!actions.pendingActionId}
 						showStatus
 						confirmLabel="确认发送"
+						executingLabel="正在发送消息…"
 						onConfirm={confirm}
 						onCancel={() => void actions.run(action, 'cancel', apply)}
 						onQuery={() => void actions.run(action, 'query', apply, { retry: true })}

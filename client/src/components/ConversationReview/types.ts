@@ -1,5 +1,6 @@
 export interface ReviewSource {
 	id: number;
+	room?: string;
 	sender: string;
 	content: string;
 	createdAt: string;
@@ -13,6 +14,7 @@ export interface ReviewItem {
 export interface ReviewResult {
 	room: string;
 	coverage: {
+		rooms?: Array<{ room: string; newestId: number; analyzed: number; partial: boolean }>;
 		since: string;
 		until: string;
 		scannedMessages: number;

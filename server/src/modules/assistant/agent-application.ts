@@ -1,6 +1,18 @@
 import { ToolExecutionError, toolErrorResult } from './tools/tool-runtime';
 import { TaskCandidatesSchema, validateTaskCandidateSources } from './agent-response';
 import { normalizeReviewInput, runConversationReview, ReviewError } from './conversation-review';
+import { recognizeImage, validatedImage } from './ocr';
+
+export const documentOcr = async (actor: Actor, parameters: { image?: unknown }, signal: AbortSignal): Promise<Outcome> => {
+	const image = validatedImage(parameters.image);
+	if (!image) return failure(CommonStatus.PARAM_ERR);
+	try {
+		if (!(await checkRateLimit(actor.id))) return failure(AssistantStatus.RATE_LIMIT_ERR);
+		return success({ text: await recognizeImage(image, signal) });
+	} catch {
+		return failure(signal.aborted ? AssistantStatus.UPSTREAM_TIMEOUT : CommonStatus.SERVER_ERR);
+	}
+};
 
 export const conversationReview = async (actor: Actor, parameters: unknown, signal?: AbortSignal): Promise<Outcome> => {
 	try {
@@ -45,7 +57,7 @@ import {
 } from './agent';
 import { externalMcpManager } from './adapters/external-mcp';
 import { createPendingAction } from './actions';
-import { pomeloToolDefinitions, executePomeloTool } from './tools/pomelo-tools';
+import { publicTools, executePomeloTool } from './tools/pomelo-tools';
 import type { Actor } from '../../shared/actor';
 import { success, failure, type Outcome } from '../../shared/outcome';
 export const agentChat = async (actor: Actor, parameters: AgentChatInput, signal?: AbortSignal): Promise<Outcome> => {
@@ -82,7 +94,7 @@ export const agentChat = async (actor: Actor, parameters: AgentChatInput, signal
 export const listAgentTools = async (actor: Actor): Promise<Outcome> => {
 	const externalTools = await externalMcpManager.getTools(Number(actor.id));
 	return success({
-		tools: [...pomeloToolDefinitions, ...externalTools.map(item => item.definition)]
+		tools: [...publicTools, ...externalTools.map(item => item.definition)]
 	});
 };
 export const callAgentTool = async (

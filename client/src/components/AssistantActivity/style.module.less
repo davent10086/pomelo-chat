@@ -1,0 +1,30 @@
+.status {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 400;
+  opacity: .83;
+  user-select: none;
+
+  &[data-after-text='true'] { margin-top: 8px; }
+  > span { display: inline-flex; gap: 3px; flex: none; }
+  i {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #3390ec;
+    animation: pulse 1.2s infinite ease-in-out;
+    &:nth-child(2) { animation-delay: .15s; }
+    &:nth-child(3) { animation-delay: .3s; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    i { animation: none; }
+  }
+}
+@keyframes pulse {
+  0%, 100% { opacity: .45; }
+  50% { opacity: 1; transform: translateY(-2px); }
+}

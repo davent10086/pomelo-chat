@@ -126,6 +126,28 @@ export const listHistoryBeforeId = <T = unknown>(
 	);
 };
 
+// Bound the sort to IDs and hydrate at most one page, after membership and cursor checks.
+export const searchAccessibleMessages = <T>(userId: number, query: string, beforeId?: number) =>
+	Query<T>(`SELECT m.*, u.avatar, u.username AS sender_username, u.name AS sender_name
+		FROM (
+			SELECT m.id
+			FROM (
+				SELECT f.room, 'private' AS kind FROM friend f JOIN friend_group fg ON fg.id = f.group_id WHERE fg.user_id = ?
+				UNION
+				SELECT gc.room, 'group' AS kind FROM group_chat gc JOIN group_members gm ON gm.group_id = gc.id WHERE gm.user_id = ?
+			) AS allowed
+			JOIN message m ON m.room = allowed.room AND m.type = allowed.kind
+			WHERE m.recalled_at IS NULL AND (
+				(m.media_type = 'text' AND m.content LIKE ? ESCAPE '!')
+				OR (m.media_type IN ('file','video','image') AND m.file_name LIKE ? ESCAPE '!')
+			) ${beforeId ? 'AND m.id < ?' : ''}
+			ORDER BY m.id DESC LIMIT 21
+		) AS hits
+		JOIN message m ON m.id = hits.id
+		LEFT JOIN user u ON u.id = m.sender_id
+		ORDER BY m.id DESC`,
+		[userId, userId, query, query, ...(beforeId ? [beforeId] : [])]);
+
 export const searchMessagesInRoom = <T = unknown>(
 	bindings: unknown,
 	context: { conditions: string[]; options: { afterId?: number } },

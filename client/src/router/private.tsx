@@ -1,5 +1,5 @@
 import React from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 
 import { tokenStorage } from '@/utils/storage';
 interface IPrivateRouteProps {
@@ -8,13 +8,14 @@ interface IPrivateRouteProps {
 
 const PrivateRoute = (props: IPrivateRouteProps) => {
 	const { element } = props;
+	const { pathname } = useLocation();
 	const authToken = tokenStorage.getItem();
 	if (authToken) {
 		return <>{element}</>;
 	}
 	return (
 		<>
-			<Navigate to="/login" />
+			<Navigate to="/login" state={{ web: pathname.startsWith("/web") }} replace />
 		</>
 	);
 };

@@ -81,7 +81,7 @@ export const chooseAgents = (input: string, room?: string): AgentStep[] => {
 			tools: ['get_recent_messages']
 		});
 	}
-	if (intent === 'todo' || intent === 'mixed') {
+	if (intent === 'todo' || (intent === 'mixed' && classifyIntent(input) !== 'reply')) {
 		steps.push({
 			agent: 'todo_agent',
 			role: 'todo',
@@ -90,7 +90,7 @@ export const chooseAgents = (input: string, room?: string): AgentStep[] => {
 			tools: ['extract_todos']
 		});
 	}
-	if (intent === 'reply' || intent === 'mixed') {
+	if (intent === 'reply' || (intent === 'mixed' && classifyIntent(input) !== 'todo')) {
 		steps.push({
 			agent: 'reply_agent',
 			role: 'reply',
@@ -121,8 +121,10 @@ export const runAgentOrchestrator = async ({
 	input,
 	room,
 	context,
-	onEvent
+	onEvent,
+	queryOnly
 }: {
+	queryOnly?: boolean;
 	userId: number;
 	input: string;
 	room?: string;
@@ -130,7 +132,9 @@ export const runAgentOrchestrator = async ({
 	onEvent?: (event: AgentEvent) => void;
 }): Promise<AgentPlan> => {
 	const toolContext: PomeloToolContext = { userId, currentRoom: room };
-	const steps = chooseAgents(input, room);
+	const steps = chooseAgents(input, room).filter(
+		step => !queryOnly || step.role === 'context' || step.role === 'coordinator'
+	);
 	const observations: Record<string, unknown> = {};
 	const preToolTrace: AgentPlan['preToolTrace'] = [];
 	const contextText = [context?.recentMessagesText, input].filter(Boolean).join('\n');

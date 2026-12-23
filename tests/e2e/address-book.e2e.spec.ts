@@ -26,7 +26,8 @@ test('address book keeps current selection, saves friend data and shows group de
   });
   try {
     await login(page, a, room);
-    await page.getByRole('button', { name: '通讯录', exact: true }).click();
+    await page.getByLabel('主菜单').click();
+    await page.getByRole('menuitem', { name: '通讯录', exact: true }).click();
     const tree = page.getByRole('tree');
     await tree.getByRole('img', { name: 'caret-down' }).first().click();
     await tree.getByText(b.username, { exact: true }).click();

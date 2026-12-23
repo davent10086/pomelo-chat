@@ -143,6 +143,12 @@ ipcMain.handle('desktop:auth', (event, auth) => {
   if (changed) resetAssistant();
   broadcast();
 });
+ipcMain.handle('desktop:open-assistant', event => {
+  requireRole(event, 'main');
+  if (!snapshot.auth || !assistantReady || assistantWindow.isDestroyed()) throw new Error('Assistant unavailable');
+  assistantWindow.show();
+  assistantWindow.webContents.send('desktop:open-assistant');
+});
 ipcMain.handle('desktop:focus-main', event => {
   requireRole(event, 'main');
   if (mainWindow.isMinimized()) mainWindow.restore();

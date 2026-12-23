@@ -93,3 +93,23 @@
 	align-items: center;
 	gap: 0.04rem;
 }
+
+:global(.pomeloWeb) .chat_container {
+	padding: 0 12px 6px; display: flex; flex-direction: column;
+	> div { flex: none; }
+	> div:first-child { margin-top: auto; }
+	.chat_item { max-width: 738px; margin: 0 auto; display: flow-root; padding-top: 12px; }
+	.chat_item[data-grouped=true] { padding-top: 4px; }
+	.chat_item[data-grouped=true] [data-avatar] { visibility: hidden; }
+}
+:global(.pomeloWeb) .follow_toggle { color: var(--muted); background: var(--surface); input { accent-color: var(--accent); } }
+
+.scrollDate { position: absolute; z-index: 3; top: 4px; left: 50%; transform: translateX(-50%); pointer-events: none; color: white; background: @font-color-lighter; font-size: 12px; padding: 4px 12px; border-radius: 16px; }
+
+:global(.desktop-main-surface) .chat_container {
+	padding-bottom: 40px;
+	.chat_item { margin: 0 auto; max-width: 980px; padding-top: 12px; display: flow-root; }
+	.chat_item[data-grouped=true] { padding-top: 4px; }
+	.chat_item[data-grouped=true] [data-avatar] { visibility: hidden; }
+}
+:global(.desktop-main-surface) .follow_toggle { color: var(--icon); background: var(--surface); input { accent-color: var(--primary); } }

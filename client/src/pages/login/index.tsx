@@ -1,6 +1,7 @@
+import { usePlatform } from '@/platform';
 import { Checkbox, Form, Input, Button } from 'antd';
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 
 import { handleLogin } from './api';
 import styles from './index.module.less';
@@ -56,21 +57,23 @@ const getUserInfo = async () => {
 /**
  * 登录页面组件
  * 
- * 提供用户登录功能，支持记住密码和忘记密码功能。
+ * 提供用户登录功能，支持记住登录和忘记密码功能。
  * 用户可以通过表单输入用户名和密码进行登录，系统会验证用户身份并跳转到主页。
  * 
  * @returns 登录页面组件
  */
 const Login = () => {
+	const { web, desktop } = usePlatform();
 	const showMessage = useShowMessage();
 	const navigate = useNavigate();
+	const { state } = useLocation();
 	const [loading, setLoading] = useState(false);
 	const [loginFormInstance] = Form.useForm<ILoginForm>();
 	const [isRemember, setIsRemember] = useState(false);
 	const [openForgetModal, setForgetModal] = useState(false);
 
 	// 判断本地是否有用户信息，有且是相同的用户名则无需向后台发起请求，直接登录
-	// 无则向后台发起请求，同时判断是否勾选了记住密码，勾选了则将用户信息存储到本地
+	// 无则向后台发起请求，同时判断是否勾选了记住登录，勾选了则将用户信息存储到本地
 	const handleSubmit = async (values: ILoginForm) => {
 		const { username, password } = values;
 		{
@@ -86,14 +89,14 @@ const Login = () => {
 					setLoading(false);
 					tokenStorage.setItem(res.data.token);
 					userStorage.setItem(res.data.info);
-					// 判断是否勾选了记住密码
+					// 判断是否勾选了记住登录
 					if (window.pomeloDesktop) {
 						const auth = { token: res.data.token, user: userStorage.getItem() };
 						await window.pomeloDesktop.publishAuth(auth);
 						try { await window.pomeloDesktop.rememberAuth(isRemember ? auth : null); }
 						catch { showMessage('warning', '已登录，但无法加密保存登录状态；下次启动需重新登录。'); }
 					} else if (isRemember) await rememberUser(res.data.info);
-					navigate('/');
+					navigate(state?.web && web ? '/web' : '/');
 				} else {
 					showMessage('error', res.message);
 					setLoading(false);
@@ -105,11 +108,11 @@ const Login = () => {
 		}
 	};
 
-	// 记住密码 -- 取消勾选则清除本地存储的用户信息
+	// 记住登录 -- 取消勾选则清除本地存储的用户信息
 	const handleRemember = () => {
 		const newIsRemember = !isRemember;
 		setIsRemember(newIsRemember);
-		if (window.pomeloDesktop) {
+		if (desktop) {
 			localStorage.setItem('pomelo-desktop.remember', String(newIsRemember));
 			return;
 		}
@@ -121,9 +124,9 @@ const Login = () => {
 		}
 	};
 
-	// 初始化时判断本地是否有记住密码，有则将信息填充到输入框中，同时将记住密码勾选上
+	// 初始化时判断本地是否有记住登录，有则将信息填充到输入框中，同时将记住登录勾选上
 	useEffect(() => {
-		if (window.pomeloDesktop) {
+		if (desktop) {
 			setIsRemember(localStorage.getItem('pomelo-desktop.remember') === 'true');
 			return;
 		}
@@ -138,7 +141,7 @@ const Login = () => {
 				setIsRemember(false);
 			}
 		});
-	}, [loginFormInstance]);
+	}, [desktop, loginFormInstance]);
 
 	// 控制修改密码的弹窗显隐
 	const handleForgetModal = (visible: boolean) => {
@@ -163,7 +166,7 @@ const Login = () => {
 							<div className={styles.login_tools}>
 								<div className={styles.remenberTool}>
 									<Checkbox onChange={handleRemember} checked={isRemember}>
-										{window.pomeloDesktop ? '记住登录' : '记住密码'}
+										记住登录
 									</Checkbox>
 								</div>
 								<div

@@ -12,7 +12,7 @@ export default defineConfig({
 	}],
 	// The upload worker loads this lazily; prebundle it before serving pages so
 	// first upload cannot trigger dependency optimization and a full-page reload.
-	optimizeDeps: { include: ['spark-md5'] },
+	optimizeDeps: { include: ['spark-md5', 'pdfjs-dist', 'fflate'] },
 	server: {
 		open: process.env.POMELO_DESKTOP_DEV !== '1',
 		host: '0.0.0.0',
@@ -27,6 +27,7 @@ export default defineConfig({
 		rollupOptions: {
 			output: {
 				manualChunks: {
+					rtc: ['livekit-client'],
 					react: ['react', 'react-dom', 'react-router-dom'],
 					vendor: ['axios', 'dayjs', 'spark-md5']
 				}

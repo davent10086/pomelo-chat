@@ -7,6 +7,8 @@ import {
 	MoreOutlined
 } from '@ant-design/icons';
 import { Button, Dropdown, Image, Modal, message as antdMessage } from 'antd';
+import AssistantActivity from '@/components/AssistantActivity';
+import { usePlatform } from '@/platform';
 import { useEffect, useState } from 'react';
 
 import styles from './index.module.less';
@@ -51,8 +53,10 @@ const DeliveryChecks = ({ read }: { read: boolean }) => (
 	</svg>
 );
 
-const ChatContent = (props: IChatContentProps): JSX.Element | null => {
+const ChatContent = (props: React.PropsWithChildren<IChatContentProps>): JSX.Element | null => {
 	const { messageType, messageContent, fileSize, fileName } = props;
+	const { web } = usePlatform();
+	const quote = web && messageType === 'text' && messageContent.match(/^「([\s\S]{1,1200}?)」\n/);
 	const [curMediaInfo, setCurMediaInfo] = useState<IMediaInfo | null>(null);
 	const [isVideoPlay, setIsVideoPlay] = useState(false);
 	const [isFileExist, setIsFileExist] = useState(true);
@@ -79,7 +83,8 @@ const ChatContent = (props: IChatContentProps): JSX.Element | null => {
 
 	switch (messageType) {
 		case 'text':
-			return <div className={styles.content_text}>{messageContent}</div>;
+			return <div className={styles.content_text}>{quote ? <><blockquote>{quote[1]}</blockquote><span>{messageContent.slice(quote[0].length)}</span></> : <span>{messageContent}</span>}{props.assistantActivity &&
+				<AssistantActivity active={props.assistantActivity} hasText={!!messageContent} />}{props.children}</div>;
 		case 'image':
 			return curMediaInfo ? (
 				<Image
@@ -153,6 +158,7 @@ const ChatContent = (props: IChatContentProps): JSX.Element | null => {
 };
 
 const MessageShow = (props: IMessageShowProps) => {
+	const { web } = usePlatform();
 	const { showTime, message, onRetry, onCancelRetry, onQuote, onForward, onRecall } = props;
 	const user = userStorage.getItem();
 	const { sender_id, content, avatar, type, file_size, created_at, status } = message;
@@ -227,19 +233,23 @@ const MessageShow = (props: IMessageShowProps) => {
 
 	if (hidden) return null;
 
-	return (
-		<>
+	const inlineStatus = web && type === 'text' && status !== 'pending' && status !== 'failed';
+	const stamp = web && created_at && <span className={styles.stamp}>
+		{new Date(created_at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })}
+		{inlineStatus && statusMeta && <span role="status" aria-label={statusMeta.text} title={statusMeta.text}>{statusMeta.icon}</span>}
+	</span>;
+	const bubble = <>
 			{showTime && created_at && (
 				<div className={styles.chat_notice}>
-					<span>{formatChatContentTime(created_at)}</span>
+					<span>{web ? new Date(created_at).toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' }) : formatChatContentTime(created_at)}</span>
 				</div>
 			)}
 			{isSelf ? (
 				<div className={`${styles.self} ${styles.chat_item_content}`}>
 					<div className={styles.message_bubble_wrap}>
 						{moreActions}
-						<ChatContent messageType={type} messageContent={content} fileSize={file_size} fileName={message.file_name || message.fileName} />
-						{statusMeta && (
+						<ChatContent messageType={type} messageContent={content} fileSize={file_size} fileName={message.file_name || message.fileName}>{stamp}</ChatContent>
+						{statusMeta && !inlineStatus && (
 							<span
 								role="status"
 								title={statusMeta.text}
@@ -261,24 +271,25 @@ const MessageShow = (props: IMessageShowProps) => {
 							</span>
 						)}
 					</div>
-					<div className={styles.avatar}>
+					<div data-avatar className={styles.avatar}>
 						<ImageLoad src={avatar} />
 					</div>
 				</div>
 			) : (
 				<div className={`${styles.other} ${styles.chat_item_content}`}>
-					<div className={styles.avatar}>
+					<div data-avatar className={styles.avatar}>
 						<ImageLoad src={avatar} />
 					</div>
 					<div className={styles.message_bubble_wrap}>
 						{moreActions}
-						<ChatContent messageType={type} messageContent={content} fileSize={file_size} fileName={message.file_name || message.fileName} />
+						<ChatContent messageType={type} messageContent={content} fileSize={file_size} fileName={message.file_name || message.fileName}
+							assistantActivity={sender_id === 0 ? message.assistantActivity : undefined}>{stamp}</ChatContent>
 						{statusMeta && <span role="status" aria-label={statusMeta.text} className={`${styles.message_status} ${styles.status_failed}`}>{statusMeta.icon}{statusMeta.text}</span>}
 					</div>
 				</div>
 			)}
-		</>
-	);
+		</>;
+	return web ? <Dropdown trigger={['contextMenu']} menu={{ items: actions }}><div>{bubble}</div></Dropdown> : bubble;
 };
 
 export default MessageShow;

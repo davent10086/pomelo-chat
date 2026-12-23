@@ -1,0 +1,22 @@
+.pomeloWeb {
+	--wall-image: url('../pages/chat/wall.svg');
+	&[data-wall="纯色"] { --wall-image: none; }
+	&[data-wall="渐变"] { --wall-image: linear-gradient(140deg, var(--active), var(--wall) 48%, var(--bubble)); }
+	&[data-wall=photo] { --wall-image: var(--photo); --wall-size: cover; }
+	--bg-primary: var(--surface); --bg-secondary: var(--soft); --text-secondary: var(--muted);
+	&[data-dark=true] { color-scheme: dark; --icon: var(--muted); }
+
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	color: var(--ink);
+	background: var(--surface);
+	.webPage { flex: 1; min-height: 0; }
+	> nav { display: flex; align-items: center; gap: 10px; padding: 6px 12px; font-size: 16px; font-weight: 600; }
+	.webIcon {
+		display: inline-grid; place-items: center; width: 38px; height: 38px; flex: none;
+		background: transparent; border-radius: 50%; color: var(--muted); font-size: 20px; cursor: pointer;
+		&:hover { background: var(--soft); color: var(--accent); }
+	}
+}

@@ -22,7 +22,7 @@ export function useConversationList(
 			) || {
 				receiver_id: -100,
 				receiver_username: AI_USERNAME,
-				name: 'AI助手',
+				name: '柚子助手',
 				room: `ai_${userId}`,
 				updated_at: new Date(),
 				unreadCount: 0,
@@ -30,7 +30,7 @@ export function useConversationList(
 				type: 'text',
 				avatar
 			};
-			setChatList([assistant, ...items.filter(item => item.room !== assistant.room)]);
+			setChatList([{ ...assistant, name: '柚子助手' }, ...items.filter(item => item.room !== assistant.room)]);
 		},
 		() => onError('Unable to refresh chat list')
 	), [userId, avatar, onError]);

@@ -6,12 +6,12 @@
 	min-height: 0;
 
 	.leftContainer {
-		flex: 0 0 250px;
+		flex: 0 0 min(300px, 34vw);
 		min-width: 0;
-		background-color: #FFFFFF;
+		background-color: var(--surface);
 		display: flex;
 		flex-direction: column;
-		border-right: @primary-border_bg-color 0.002rem solid;
+		border-right: 1px solid var(--line);
 		height: 100%;
 		min-height: 0;
 
@@ -51,7 +51,7 @@
 						span.name {
 							max-width: 1.2rem;
 							font-size: 0.15rem;
-							color: @font-color;
+							color: var(--ink);
 							overflow: hidden;
 							text-overflow: ellipsis;
 							white-space: nowrap;
@@ -59,7 +59,7 @@
 
 						span.desc {
 							font-size: 0.12rem;
-							color: @font-color-lighter;
+							color: var(--muted);
 						}
 					}
 
@@ -75,7 +75,7 @@
 
 				:global {
 					.ant-tree {
-						background-color: @primary-color; // 左侧树背景使用白色
+						background-color: var(--surface); // 左侧树背景使用白色
 
 						.ant-tree-treenode {
 							width: 100%;
@@ -123,7 +123,7 @@
 						span {
 							max-width: 1.2rem;
 							font-size: 0.15rem;
-							color: @font-color;
+							color: var(--ink);
 							overflow: hidden;
 							text-overflow: ellipsis;
 							white-space: nowrap;
@@ -158,7 +158,7 @@
 						span {
 							max-width: 1.2rem;
 							font-size: 0.15rem;
-							color: @font-color;
+							color: var(--ink);
 							overflow: hidden;
 							text-overflow: ellipsis;
 							white-space: nowrap;
@@ -199,7 +199,7 @@
 
 	.rightContainer {
 		flex: 12;
-		background-color: @deeply-border_bg-color; // 右侧信息区域浅灰
+		background-color: var(--soft); // 右侧信息区域浅灰
 		display: flex;
 		justify-content: center;
 		align-items: center;
@@ -231,14 +231,14 @@
 				.info {
 					padding-left: 0.2rem;
 					padding-top: 0.1rem;
-					color: @font-color-lightest;
+					color: var(--muted);
 					font-size: 0.12rem;
 					display: flex;
 					flex-direction: column;
 
 					.username {
 						font-size: 0.3rem;
-						color: @font-color-light;
+						color: var(--ink);
 					}
 
 					.signature {
@@ -327,7 +327,7 @@
 					.tableItem {
 						display: flex;
 						justify-content: space-between;
-						color: @font-color-lightest;
+						color: var(--muted);
 						border-bottom: @primary-color solid 0.01rem;
 
 						li {
@@ -355,7 +355,7 @@
 					}
 
 					.tableTitle {
-						color: @font-color-lighter;
+						color: var(--muted);
 					}
 
 					.tableContent {
@@ -394,7 +394,7 @@
 
 :global {
 	.anticon-wechat {
-		color: @font-color-lightest;
+		color: var(--muted);
 		font-size: 0.8rem;
 	}
 

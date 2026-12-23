@@ -5,6 +5,8 @@ export interface DesktopChat { room: string; type: 'private' | 'group'; receiver
 export interface DesktopSnapshot { revision: number; auth: DesktopAuth | null; chat: DesktopChat | null }
 export interface AssistantBounds { origin: string; width: number; height: number; x: number; y: number }
 export interface DesktopBridge {
+	openAssistant(): Promise<void>;
+	onOpenAssistant(callback: () => void): () => void;
 	focusMain(): Promise<void>;
 	getRuntime(): { serverURL: string; packaged: boolean };
 	setServer(value: string): Promise<void>;
@@ -27,7 +29,7 @@ export const isDesktopAssistant = () => window.location.pathname === '/desktop-a
 export async function initializeDesktopSync() {
 	const bridge = window.pomeloDesktop;
 	if (!bridge || isDesktopAssistant()) return;
-	document.documentElement.classList.add('desktop-main-surface');
+	document.documentElement.classList.add('desktop-main-surface', 'pomeloSurface');
 	const initial = await bridge.getSnapshot();
 	if (initial.auth && !tokenStorage.getItem()) {
 		tokenStorage.setItem(initial.auth.token);

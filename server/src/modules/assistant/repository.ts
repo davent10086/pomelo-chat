@@ -1,7 +1,12 @@
+import { taskSnapshot, type Snapshot } from './task-change';
 import { Query, withTransaction } from '../../infrastructure/database-query';
 import type { SqlQuery } from '../../shared/actor';
-export const pruneExpiredActions = (): Promise<unknown> => Query("DELETE FROM assistant_action WHERE expires_at < DATE_SUB(NOW(), INTERVAL 30 DAY) AND status <> 'executing' LIMIT 1000");
-export const pruneAuditLogs = (): Promise<unknown> => Query('DELETE FROM mcp_audit_log WHERE created_at < DATE_SUB(NOW(), INTERVAL 90 DAY) LIMIT 1000');
+export const pruneExpiredActions = (): Promise<unknown> =>
+	Query(
+		"DELETE FROM assistant_action WHERE expires_at < DATE_SUB(NOW(), INTERVAL 30 DAY) AND status <> 'executing' LIMIT 1000"
+	);
+export const pruneAuditLogs = (): Promise<unknown> =>
+	Query('DELETE FROM mcp_audit_log WHERE created_at < DATE_SUB(NOW(), INTERVAL 90 DAY) LIMIT 1000');
 export const findOwnedAction = <T = unknown>(
 	bindings: unknown,
 	executor: SqlQuery = Query
@@ -185,15 +190,66 @@ export const deleteOwnedMemory = <T = unknown>(
 
 /** Deletion and its durable receipt commit together, including recovery of older interrupted actions. */
 export const deleteMemoryAndCompleteAction = async (
-	id: string, userId: number, memoryId: number
-): Promise<Record<string, unknown>> => withTransaction(async executor => {
-	const owned = await executor<Array<{ id: string }>>(
-		"SELECT id FROM assistant_action WHERE id = ? AND user_id = ? AND type = 'forget_memory' AND status = 'executing' FOR UPDATE",
-		[id, userId]
+	id: string,
+	userId: number,
+	memoryId: number
+): Promise<Record<string, unknown>> =>
+	withTransaction(async executor => {
+		const owned = await executor<Array<{ id: string }>>(
+			"SELECT id FROM assistant_action WHERE id = ? AND user_id = ? AND type = 'forget_memory' AND status = 'executing' FOR UPDATE",
+			[id, userId]
+		);
+		if (!owned.length) throw new Error('Memory action is no longer executing');
+		const removed = await deleteOwnedMemory<{ affectedRows: number }>([userId, memoryId], executor);
+		const result = {
+			type: 'forget_memory',
+			deleted: removed.affectedRows,
+			alreadyDeleted: removed.affectedRows === 0
+		};
+		await completeAction([JSON.stringify(result), id, userId], executor);
+		return result;
+	});
+
+export const ownedTaskSnapshot = async (userId: number, id: number, executor?: SqlQuery) => {
+	const rows = await (executor || Query)<Snapshot[]>(
+		'SELECT id,title,due,assignee,status FROM assistant_task WHERE user_id=? AND id=?' +
+			(executor ? ' FOR UPDATE' : ''),
+		[userId, id]
 	);
-	if (!owned.length) throw new Error('Memory action is no longer executing');
-	const removed = await deleteOwnedMemory<{ affectedRows: number }>([userId, memoryId], executor);
-	const result = { type: 'forget_memory', deleted: removed.affectedRows, alreadyDeleted: removed.affectedRows === 0 };
-	await completeAction([JSON.stringify(result), id, userId], executor);
-	return result;
-});
+	return taskSnapshot.parse(rows[0]);
+};
+
+export const applyTaskChange = async (
+	id: string,
+	userId: number,
+	payload: Record<string, unknown>
+) =>
+	withTransaction(async executor => {
+		const owned = await executor<Array<{ id: string }>>(
+			"SELECT id FROM assistant_action WHERE id=? AND user_id=? AND type='change_task' AND status='executing' FOR UPDATE",
+			[id, userId]
+		);
+		if (!owned.length) throw new Error('Task action is no longer executing');
+		const before = taskSnapshot.parse(payload.before);
+		const after = taskSnapshot.nullable().parse(payload.after);
+		const current = await ownedTaskSnapshot(userId, before.id, executor);
+		if (JSON.stringify(current) !== JSON.stringify(before) || (after && after.id !== current.id))
+			throw new Error('Task changed. Request a new preview.');
+		const changed = after
+			? await executor<{ affectedRows: number }>(
+					'UPDATE assistant_task SET title=?,due=?,assignee=?,status=? WHERE user_id=? AND id=?',
+					[after.title, after.due, after.assignee, after.status, userId, current.id]
+				)
+			: await executor<{ affectedRows: number }>(
+					'DELETE FROM assistant_task WHERE user_id=? AND id=?',
+					[userId, current.id]
+				);
+		if (changed.affectedRows !== 1) throw new Error('Task unavailable');
+		const result = { type: 'change_task', id: current.id, operation: payload.operation };
+		const receipt = await completeAction<{ affectedRows: number }>(
+			[JSON.stringify(result), id, userId],
+			executor
+		);
+		if (receipt.affectedRows !== 1) throw new Error('Task confirmation failed');
+		return result;
+	});

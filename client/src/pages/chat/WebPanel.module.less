@@ -1,0 +1,42 @@
+.reviewButton {
+	display: inline-flex; align-items: center; gap: 6px; cursor: pointer; padding: 7px 12px;
+	background: var(--active); color: var(--accent); border-radius: 18px; font-size: 13px;
+	&[aria-expanded=true], &:hover { background: var(--primary); color: white; }
+	@container (max-width: 520px) { justify-content: center; min-width: 36px; padding: 8px; font-size: 18px; > span:last-child { display: none; } }
+}
+.panel:not([hidden]) {
+	--bg-primary: var(--surface); --bg-secondary: var(--soft); --text-secondary: var(--muted);
+	display: flex; flex-direction: column; flex: 0 0 360px; min-width: 0; background: var(--surface);
+	border-left: 1px solid var(--line); color: var(--ink); font-size: 14px;
+	animation: panelFade .18s ease-out;
+	> header {
+		display: flex; align-items: center; gap: 4px; padding: 12px; border-bottom: 1px solid var(--line);
+		button {
+			display: inline-flex; align-items: center; gap: 5px; font-size: 13px; padding: 8px 6px; white-space: nowrap;
+			border-radius: 9px; color: var(--muted); background: transparent; cursor: pointer;
+			&:hover, &[aria-pressed=true] { color: var(--accent); background: var(--active); }
+			&:last-child { margin-left: auto; }
+		}
+	}
+	@container (max-width: 840px) { flex: 1; border: none; }
+}
+.body {
+	flex: 1; overflow: auto; overscroll-behavior: contain; padding: 18px;
+	&[data-tool='assistant'] { padding: 0; overflow: hidden; }
+	&[data-tool='search'] { padding: 0; }
+	aside[aria-label='聊天记录搜索'] {
+		padding: 18px; border: 0; width: 100%; overflow: visible;
+		input[type=date] { background: var(--soft); color: var(--ink); border-color: var(--line); }
+		> button:not(:global(.ant-btn)) { background: var(--soft); color: var(--ink); border-radius: 10px; cursor: pointer; overflow-wrap: anywhere; }
+	}
+	:global(.ant-segmented) { width: 100%; }
+	:global(.ant-segmented-item) { flex: 1; }
+	:global(.ant-select) { max-width: 100%; }
+}
+@keyframes panelFade { from { opacity: .5; } }
+@media (prefers-reduced-motion: reduce) { .panel:not([hidden]) { animation: none; } }
+
+.workspace:not([hidden]) { height: 100%; display: flex; min-height: 0; }
+@container (max-width: 365px) {
+	.panel:not([hidden]) > header { padding: 10px 6px; gap: 0; button { gap: 3px; padding-inline: 5px; } }
+}

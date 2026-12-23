@@ -12,17 +12,21 @@ test('router upgrade preserves auth redirects, navigation, reload and browser hi
     await page.getByRole('link', { name: /已有账号/ }).click();
     await expect(page).toHaveURL(/\/login$/);
     await login(page, a);
-    for (const [label, route] of [['聊天文件', '/files'], ['通讯录', '/address-book'], ['聊天', '/chat']]) {
-      await page.getByRole('button', { name: label, exact: true }).click();
+    for (const [label, route] of [['聊天文件', '/files'], ['通讯录', '/address-book']]) {
+      await page.getByLabel('主菜单').click();
+      await page.getByRole('menuitem', { name: label, exact: true }).click();
       await expect(page).toHaveURL(new RegExp(`${route}$`));
       await page.reload();
-      await expect(page.getByRole('button', { name: label, exact: true })).toHaveAttribute('aria-current', 'page');
+      await expect(page.locator('nav')).toContainText(label);
+      await page.getByLabel('返回聊天').click();
+      await expect(page).toHaveURL(/\/chat$/);
     }
     await page.goBack();
     await expect(page).toHaveURL(/\/address-book$/);
     await page.goForward();
     await expect(page).toHaveURL(/\/chat$/);
-    await page.getByRole('button', { name: '退出登录', exact: true }).click();
+    await page.getByLabel('主菜单').click();
+    await page.getByRole('menuitem', { name: '退出登录', exact: true }).click();
     await expect(page).toHaveURL(/\/login$/);
     await page.goto('/chat');
     await expect(page).toHaveURL(/\/login$/);
@@ -80,7 +84,8 @@ test('editing a profile rebuilds notifications with the new token and receives c
     await login(page, a, room);
     await expect.poll(() => channels).toBe(1);
     const oldToken = await page.evaluate(() => sessionStorage.getItem('pomelo-chat.authToken'));
-    await page.locator('[class*="leftContainer"] [class*="avatar"]').first().hover();
+    await page.getByLabel('主菜单').click();
+    await page.getByRole('menuitem', { name: '个人设置', exact: true }).click();
     await page.getByRole('button', { name: '修改信息', exact: true }).click();
     await page.getByPlaceholder('请输入昵称').fill('updated-profile');
     const updated = page.waitForResponse(response => response.url().endsWith('/auth/update_info'));

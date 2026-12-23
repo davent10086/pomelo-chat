@@ -1,5 +1,5 @@
 @import '@/assets/styles/variables.less';
-@cur-primary-color: #DCEEFF;
+@cur-primary-color: @message-self-bg;
 
 .chat_notice {
 	width: 100%;
@@ -339,7 +339,7 @@
     }
 }
 
-.chat_item_content { font-size: 15px; line-height: 1.65; }
+.chat_item_content { font-size: var(--text-chat); line-height: 1.65; }
 
 .chat_item_content {
  .content_text, .content_file { border-radius: 14px; }
@@ -348,3 +348,43 @@
 }
 .other .content_text::before { left: -11px; border-right-width: 6px; }
 .self .content_text::before { right: -11px; border-left-width: 6px; }
+
+:global(.pomeloWeb) {
+	.chat_notice span { padding: 4px 12px; border-radius: 16px; background: @font-color-lighter; }
+	.chat_item_content {
+		.avatar { margin: 0; img { border-radius: 50%; object-fit: cover; } }
+		&.self .avatar { display: none; }
+		.message_bubble_wrap { max-width: min(76%, 570px); margin-right: 0; }
+		.content_text { max-width: 100%; padding: 8px 14px; border-radius: 17px; color: var(--ink); background: var(--surface); overflow-wrap: anywhere; box-shadow: 0 1px 2px #202c3c19; }
+		.content_text::before { display: none; }
+		&.self .content_text { background: var(--bubble); border-bottom-right-radius: 5px; }
+		&.other .content_text { border-bottom-left-radius: 5px; }
+		.status_read { color: var(--accent); }
+		@container (max-width: 440px) { .message_bubble_wrap { max-width: calc(100% - 86px); } }
+	}
+}
+
+.stamp { float: right; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; line-height: 18px; margin: 6px 0 0 10px; color: var(--muted); span { display: inline-flex; color: var(--accent); } }
+:global(.pomeloWeb) .chat_item_content .content_text { display: flow-root; }
+
+:global(.desktop-main-surface) {
+	.chat_notice span { background: transparent; color: var(--muted); font-size: var(--text-caption); }
+	.chat_item_content {
+		font-size: var(--text-chat);
+		.avatar img { width: 36px; height: 36px; border-radius: 10px; object-fit: cover; }
+		.message_bubble_wrap { max-width: min(68%, 580px); }
+		.content_text { max-width: 100%; border-radius: var(--radius-card); color: var(--ink); padding: 9px 13px; overflow-wrap: anywhere; }
+		.content_text::before { display: none; }
+		&.self .content_text { background: var(--bubble); border-top-right-radius: 4px; }
+		&.other .content_text { background: var(--surface); border-top-left-radius: 4px; }
+	}
+}
+
+:global(.pomeloWeb) .chat_item_content {
+	.content_text blockquote {
+		border-left: 3px solid var(--accent); margin: 0 0 6px; padding: 5px 10px;
+		border-radius: 6px; background: #3390ec14; font-size: 13px;
+	}
+	.content_file { background: var(--surface); color: var(--ink); }
+	.content_file_name { color: var(--ink); }
+}

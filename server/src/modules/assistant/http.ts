@@ -1,17 +1,23 @@
 import type { Request, Response } from 'express';
 import { respond } from '../../infrastructure/http-outcome';
 import type { Actor } from '../../shared/actor';
+import type { Outcome } from '../../shared/outcome';
+
+const withDeadline = (action: (actor: Actor, body: Request['body'], signal: AbortSignal) => Promise<Outcome>) =>
+	async (req: Request, res: Response): Promise<void> => {
+		const controller = new AbortController();
+		const close = () => controller.abort();
+		const deadline = setTimeout(close, 120000);
+		res.once('close', close);
+		try { respond(res, await action(req.user as Actor, req.body || {}, controller.signal)); }
+		finally { clearTimeout(deadline); res.removeListener('close', close); }
+	};
+
 export const createHttpHandlers = (
 	application: typeof import('./actions') & typeof import('./agent-application')
 ) => ({
-	conversationReview: async (req: Request, res: Response): Promise<void> => {
-		const controller = new AbortController();
-		const close = () => controller.abort();
-		const deadline = setTimeout(() => controller.abort(), 120000);
-		res.once('close', close);
-		try { respond(res, await application.conversationReview(req.user as Actor, req.body || {}, controller.signal)); }
-		finally { clearTimeout(deadline); res.removeListener('close', close); }
-	},
+	conversationReview: withDeadline(application.conversationReview),
+	documentOcr: withDeadline(application.documentOcr),
 	prepareMessage: async (req: Request, res: Response): Promise<void> => {
 		respond(res, await application.prepareMessage(req.user as Actor, req.body || {}));
 	},

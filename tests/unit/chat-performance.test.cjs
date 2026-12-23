@@ -150,7 +150,7 @@ test('full resync replays cached rows and preserves a second resync during pagin
     },
     '@/config': {}, '@/utils/storage': { tokenStorage: { getItem() {} } },
     '@/utils/message-merge': { mergeMessages }, '@/utils/safe-parse': { safeParse: JSON.parse },
-    '@/utils/websocket': { default: class { connect() { socket = this; } destroy() {} } },
+    '@/services/channels': { createChannel: () => ({ ws: { connect() { socket = this; }, destroy() {} } }) },
     './send-queue': { SendQueue: class { acknowledge() {} recover() {} disconnected() {} stop() {} } },
     '@/utils/request': { default: { get: async (_, { params }) => {
       requests.push(params.afterSeq);

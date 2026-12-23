@@ -20,3 +20,11 @@ export const canDownloadFile = async (
 	);
 	return rows.length > 0;
 };
+
+export async function isReadyMessageAttachment(messageId: number, storagePath: string) {
+	const rows = await Query<Array<{ ok: number }>>(
+		"SELECT 1 AS ok FROM message_attachment ma JOIN file_metadata f ON f.id=ma.file_id WHERE ma.message_id=? AND f.storage_path=? AND f.status='ready' LIMIT 1",
+		[messageId, storagePath]
+	);
+	return rows.length === 1;
+}

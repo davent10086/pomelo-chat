@@ -1,22 +1,3 @@
-export const MenuIconList = [
-	{
-		icon: 'icon-message',
-		text: '聊天'
-	},
-	{
-		icon: 'icon-24px',
-		text: '通讯录'
-	},
-	// 移除收藏、朋友圈、小程序面板、手机图标
-	{
-		icon: 'icon-wenjian',
-		text: '聊天文件'
-	},
-	{
-		icon: 'icon-tuichudenglu',
-		text: '退出登录'
-	}
-];
 export const StatusIconList = [
 	{
 		icon: 'icon-zaixianzhuangtai-zaixian',

@@ -177,3 +177,70 @@ export const findMessageRecipient = <T = unknown>(
 				 JOIN group_members m ON m.group_id = g.id WHERE m.user_id = ? AND g.room = ? LIMIT 1`,
 				[userId, room]
 			);
+
+export function conversationDirectory(
+	userId: number,
+	query: string,
+	kind: string,
+	unread: boolean,
+	limit: number,
+	offset: number
+) {
+	const pattern = '%' + query.replace(/[!%_]/g, ch => '!' + ch) + '%';
+	return Query<
+		Array<{
+			room: string;
+			name: string;
+			username: string | null;
+			receiverId: number;
+			chatType: 'group' | 'private';
+			unreadCount: number;
+			updatedAt: Date;
+		}>
+	>(
+		`SELECT * FROM (
+			SELECT f.room, COALESCE(NULLIF(f.remark,''),NULLIF(u.name,''),u.username) name,
+				u.username, f.user_id receiverId, 'private' chatType,
+				(SELECT COUNT(*) FROM message m WHERE m.room=f.room AND m.receiver_id=? AND m.status=0 AND m.recalled_at IS NULL) unreadCount,
+				COALESCE(c.updated_at,sta.updated_at,f.updated_at) updatedAt
+			FROM friend f JOIN friend_group fp ON fp.id=f.group_id AND fp.user_id=?
+			JOIN user u ON u.id=f.user_id LEFT JOIN conversation c ON c.room=f.room
+			LEFT JOIN message_statistics sta ON sta.room=f.room
+			WHERE f.remark LIKE ? ESCAPE '!' OR u.name LIKE ? ESCAPE '!' OR u.username LIKE ? ESCAPE '!'
+			UNION ALL
+			SELECT g.room,g.name,NULL,g.id,'group',GREATEST(COALESCE(c.last_seq,0)-COALESCE(cr.last_read_seq,0),0),
+				COALESCE(c.updated_at,sta.updated_at,g.updated_at)
+			FROM group_chat g JOIN group_members gm ON gm.group_id=g.id AND gm.user_id=?
+			LEFT JOIN conversation c ON c.room=g.room
+			LEFT JOIN conversation_read cr ON cr.conversation_id=c.id AND cr.user_id=?
+			LEFT JOIN message_statistics sta ON sta.room=g.room
+			WHERE g.name LIKE ? ESCAPE '!'
+		) d WHERE room IS NOT NULL AND (?='all' OR chatType=?) AND (?=0 OR unreadCount>0)
+		ORDER BY updatedAt DESC, room LIMIT ? OFFSET ?`,
+		[
+			userId,
+			userId,
+			pattern,
+			pattern,
+			pattern,
+			userId,
+			userId,
+			pattern,
+			kind,
+			kind,
+			Number(unread),
+			limit,
+			offset
+		]
+	);
+}
+export function joinedRoomMembers(userId: number, room: string, afterId: number) {
+	return Query<Array<{ creatorId: number; announcement: string | null; id: number; name: string }>>(
+		`SELECT g.creator_id creatorId, LEFT(g.announcement,1000) announcement, u.id,
+			COALESCE(NULLIF(m.nickname,''),NULLIF(u.name,''),u.username) name
+		 FROM group_chat g JOIN group_members me ON g.id=me.group_id AND me.user_id=?
+		 JOIN group_members m ON m.group_id=g.id JOIN user u ON m.user_id=u.id
+		 WHERE g.room=? AND u.id>? ORDER BY u.id LIMIT 51`,
+		[userId, room, afterId]
+	);
+}

@@ -1,20 +1,22 @@
 .desktop-main-surface {
 	&, body, #root { height: 100%; overflow: hidden; }
-	#root { padding-top: 32px; box-sizing: border-box; }
+	&, body { background: transparent !important; }
+	#root {
+		padding-top: 32px; box-sizing: border-box; background: var(--surface);
+		border-radius: 18px 18px 0 18px; clip-path: inset(0 round 18px 18px 0 18px);
+	}
 	#root > .ant-app { height: 100%; }
 }
 .desktop-titlebar {
 	position: fixed; inset: 0 0 auto; height: 32px; z-index: 1000;
 	display: flex; align-items: center; justify-content: space-between;
-	background: #E9EFF5; color: #737373; font-size: 12px; padding-left: 16px;
+	background: var(--surface); color: var(--ink); border-bottom: 1px solid var(--line);
+	font-size: var(--text-caption); padding-left: var(--space-lg);
 	-webkit-app-region: drag; user-select: none;
+	.desktop-brand { display: flex; gap: var(--space-sm); align-items: center; font-weight: 600; }
+	img { width: 18px; height: 18px; pointer-events: none; }
 	div { height: 100%; display: flex; -webkit-app-region: no-drag; }
-	button { border: 0; background: transparent; color: #666; width: 44px; font-size: 19px; cursor: pointer; }
-	button:hover { background: #E5EADF; }
-	.desktop-close:hover { background: #e55151; color: white; }
+	button { display: grid; place-items: center; background: transparent; color: var(--icon); width: 44px; font-size: 14px; cursor: pointer; }
+	button:hover { background: var(--active); color: var(--primary); }
+	.desktop-close:hover { background: var(--danger); color: white; }
 }
-
-// Clip all desktop surfaces together so corners reveal the desktop, not a backing color.
-html.desktop-main-surface, .desktop-main-surface body { background: transparent !important; }
-.desktop-main-surface #root { background: #FFFFFF; border-radius: 18px 18px 0 18px; clip-path: inset(0 round 18px 18px 0 18px); }
-.desktop-titlebar { border-radius: 18px 18px 0 0; overflow: hidden; }

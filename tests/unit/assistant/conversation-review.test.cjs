@@ -49,6 +49,7 @@ test('review paginates beyond recent messages, preserves order, and discloses th
   assert.deepEqual(dependency.calls.map(call => call.options.beforeId), [undefined, 156, 106, 56]);
   assert.ok(dependency.calls.every(call => call.userId === 7 && call.room === 'room-a' && call.options.since === '2026-10-24'));
   assert.equal(received.length, 200);
+  assert.equal(received[0].fromMe, false);
   assert.equal(received[0].id, 6);
   assert.equal(received.at(-1).id, 205);
   assert.equal(result.coverage.hasEarlier, true);
@@ -114,4 +115,64 @@ test('empty or attachment-only scopes do not invoke a model; snapshot questions 
   });
   const answer = await runConversationReview(1, { ...scope(), beforeId: 3, question: '最终决定？' }, undefined, question);
   assert.equal(answer.answer[0].sources[0].id, 2);
+});
+
+const multi = () => normalizeReviewInput({ room: 'a', extraRooms: [{ room: 'b', beforeId: 7 }], range: { preset: 'week' } });
+test('multi-room citations resolve to their original room and respect each cursor', async () => {
+  const dependency = deps([], async messages => {
+    assert.deepEqual(messages.map(m => m.room), ['a', 'b']);
+    return { decisions: [{ text: '联合决策', sourceMessageIds: [1, 2] }] };
+  });
+  dependency.search = async (id, room, type, args) => {
+    assert.equal(args.beforeId, room === 'b' ? 7 : undefined);
+    return { messages: [row(room === 'a' ? 1 : 2)], hasMore: room === 'a' };
+  };
+  const result = await runConversationReview(1, multi(), undefined, dependency);
+  assert.deepEqual(result.decisions[0].sources.map(s => s.room), ['a', 'b']);
+  assert.equal(result.coverage.rooms[0].partial, true);
+});
+test('multi-room review fails closed before reading or after membership changes', async () => {
+  for (const initial of [true, false]) {
+    let denied = initial;
+    const dependency = deps([row(1)], async () => { denied = true; return {}; });
+    dependency.roomType = async (_, room) => room === 'b' && denied ? null : 'group';
+    await assert.rejects(runConversationReview(1, multi(), undefined, dependency), { code: 'TARGET_UNAVAILABLE' });
+    assert.equal(dependency.calls.length, initial ? 0 : 2);
+  }
+});
+test('document Q&A isolates file text, validates citations and rejects mixed or oversized inputs', async () => {
+  const raw = { room: 'a', range: { preset: 'today' }, question: '截止日期？',
+    document: { name: '需求.txt', text: '甲'.repeat(1000) + '周五提交' } };
+  const dependency = deps([], async messages => {
+    assert.equal(messages[1].text, '周五提交');
+    return { answer: [{ text: '周五', sourceMessageIds: [2] }, { text: '错误', sourceMessageIds: [3] }] };
+  });
+  const result = await runConversationReview(1, normalizeReviewInput(raw), undefined, dependency);
+  assert.equal(dependency.calls.length, 0);
+  assert.equal(result.answer[0].sources[0].content, '周五提交');
+  assert.equal(result.omittedItems, 1);
+  assert.throws(() => normalizeReviewInput({ ...raw, extraRooms: [{ room: 'b' }] }));
+  assert.throws(() => normalizeReviewInput({ ...raw, document: { name: 'x', text: 'a'.repeat(48001) } }));
+  assert.throws(() => normalizeReviewInput({ ...raw, document: undefined, extraRooms: [{ room: 'a' }] }));
+});
+
+test('LangGraph reviews only the requested rooms and follows one earlier cursor when evidence is missing',async()=>{
+  let rounds=0;
+  const dependency=deps([],async messages=>{
+    rounds++;
+    if(rounds===1)return {needsEarlier:true};
+    assert.deepEqual(messages.map(m=>m.id),[1,2,3,4]);
+    return {answer:[{text:'来源已核实',sourceMessageIds:[1,4]}]};
+  });
+  const seen=[];
+  dependency.search=async(id,room,type,args)=>{
+    seen.push([room,args.beforeId]);
+    const last=room==='a'?3:4;
+    return {messages:[row(args.beforeId===last?last-2:last)],hasMore:true};
+  };
+  const result=await runConversationReview(1,{...multi(),question:'之前呢'},undefined,dependency);
+  assert.equal(rounds,2);
+  assert.deepEqual(seen,[['a',undefined],['b',7],['a',3],['b',4]]);
+  assert.deepEqual(result.answer[0].sources.map(s=>s.room),['a','b']);
+  assert.equal(result.coverage.scannedMessages,4);
 });

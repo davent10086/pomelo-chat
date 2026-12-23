@@ -93,26 +93,61 @@ async function run() {
   });
   await main.routeWebSocket('**/notification/**', () => {});
   await main.goto(url);
+  await expect(main.getByRole('button', { name: '与柚子助手聊天' })).toBeEnabled();
+  await main.screenshot({ path: path.join(artifacts, 'desktop-welcome.png') });
+  await assistant.getByRole('button', { name: '折叠 AI 助手' }).click();
+  await expect(assistant.locator('.assistant-root')).toHaveAttribute('data-phase', 'collapsed');
+  await main.getByRole('button', { name: '打开独立 AI 助手' }).click();
+  await expect(assistant.locator('.assistant-root')).toHaveAttribute('data-phase', 'expanded');
   await main.locator('[id="chatList_private_1_2"]').click();
   await expect(main.getByLabel('消息输入框')).toBeVisible();
   await expect(main.getByText('新的桌面布局看起来怎么样？', { exact: true })).toBeVisible();
   await main.screenshot({ path: path.join(artifacts, 'main-wechat-layout.png') });
+  await main.getByLabel('消息输入框').fill('切换主题保留会话');
+  await main.getByRole('button', { name: '切换深色模式' }).click();
+  await expect(assistant.locator('html')).toHaveClass(/desktop-dark/);
+  await expect(main.getByLabel('消息输入框')).toHaveValue('切换主题保留会话');
+  await main.keyboard.press('Control+k');
+  await expect(main.getByPlaceholder('搜索会话或联系人')).toBeFocused();
+  await main.screenshot({ path: path.join(artifacts, 'desktop-dark.png'), animations: 'disabled' });
+  await main.getByRole('button', { name: '切换浅色模式' }).click();
+  await expect(assistant.locator('html')).not.toHaveClass(/desktop-dark/);
+  await expect(main.getByLabel('消息输入框')).toHaveValue('切换主题保留会话');
+  await main.getByLabel('消息输入框').clear();
   const viewport = await main.evaluate(() => ({ width: innerWidth, height: innerHeight }));
   await require('./preview.cjs')(artifacts, viewport.width, viewport.height);
   const composer = await main.getByLabel('消息输入框').boundingBox();
   const sendButton = await main.getByRole('button', { name: /^发\s*送$/ }).boundingBox();
   assert(composer && sendButton && composer.y + composer.height <= sendButton.y + 2, 'composer leaves room for bottom toolbar');
-  await assistant.getByLabel('关联当前聊天', { exact: true }).check();
+  const resizeMain = (width, height) => app.evaluate(({ BrowserWindow }, size) => {
+    BrowserWindow.getAllWindows().find(w => !w.webContents.getURL().includes('/desktop-assistant')).setSize(...size);
+  }, [width, height]);
+  const separator = main.getByRole('separator', { name: '会话栏宽度' });
+  await separator.press('ArrowRight');
+  await expect(separator).toHaveAttribute('aria-valuenow', '310');
+  await separator.press('ArrowLeft');
+  await expect(separator).toHaveCSS('outline-color', 'rgb(51, 144, 236)');
+  await main.getByLabel('消息输入框').focus();
+  for (const width of [720, 640]) {
+    await resizeMain(width, 520);
+    await expect.poll(() => main.evaluate(() => innerWidth)).toBe(width);
+    await expect(main.getByLabel('消息输入框')).toBeVisible();
+    await expect(main.getByRole('button', { name: '发送', exact: true })).toBeInViewport();
+    await main.screenshot({ path: path.join(artifacts, 'desktop-' + width + '.png') });
+  }
+  await main.getByLabel('会话列表', { exact: true }).click();
+  await main.locator('[id="chatList_private_1_2"]').click();
+  await resizeMain(viewport.width, viewport.height);
   await expect(assistant.getByText('当前：林晓')).toBeVisible();
+  await assistant.screenshot({ path: path.join(artifacts, 'assistant-chat.png'), animations: 'disabled' });
   // On narrow screens the active conversation replaces the chat list.
   const backToChats = main.getByRole('button', { name: '会话列表', exact: true });
   if (await backToChats.isVisible()) await backToChats.click();
   await main.locator('[id="chatList_group_7"]').click();
   await expect(assistant.getByText('当前：产品设计讨论群')).toBeVisible();
   await main.getByRole('button', { name: '通讯录', exact: true }).click();
-  await expect(assistant.getByText('请在主窗口选择聊天')).toBeVisible();
+  await expect(assistant.getByText('独立对话', { exact: true })).toBeVisible();
   await main.getByRole('button', { name: '聊天', exact: true }).click();
-  await assistant.getByLabel('关联当前聊天', { exact: true }).uncheck();
   await main.goto(`${url}/login`);
 
   // Role checks run against actual preload/IPC, not only protocol unit mocks.
@@ -125,7 +160,6 @@ async function run() {
   const chatA = { room: 'private_1_2', type: 'private', receiverId: 2, name: '同事 A' };
   const chatB = { room: 'group_7', type: 'group', receiverId: 7, name: '项目讨论群' };
   await main.evaluate(chat => window.pomeloDesktop.publishChat(chat), chatA);
-  await assistant.getByLabel('关联当前聊天', { exact: true }).check();
   await expect(assistant.getByText('当前：同事 A')).toBeVisible();
   const requests = [];
   let responseMode = 'success', responseDelay = 0;
@@ -140,7 +174,9 @@ async function run() {
     await route.fulfill({ contentType: 'text/event-stream', body: `event: delta\ndata: ${JSON.stringify({ delta: '正在整理', reset: false })}\n\nevent: result\ndata: ${JSON.stringify(result)}\n\n` }).catch(() => {});
   });
   responseDelay = 600;
-  await assistant.getByRole('button', { name: '总结聊天', exact: true }).click();
+  await expect(assistant.getByRole('checkbox')).toHaveCount(0);
+  await assistant.getByLabel('向 AI 助手提问').fill('帮我总结这段聊天');
+  await assistant.getByLabel('向 AI 助手提问').press('Enter');
   await expect.poll(() => requests.length).toBe(1);
   assert.equal(requests[0].room, chatA.room);
   assert.equal(requests[0].context.memoryEnabled, false);
@@ -173,6 +209,8 @@ async function run() {
   responseMode = 'success'; responseDelay = 1000;
   await assistant.getByRole('button', { name: '发送提问', exact: true }).click();
   await expect.poll(() => requests.length).toBe(4);
+  assert.equal(requests[3].room, undefined);
+  assert.equal(requests[3].context.recentMessagesText, '');
   await assistant.getByRole('button', { name: '停止', exact: true }).click();
   await expect(assistant.locator('.assistant-message').last()).toContainText('已停止生成');
   await expect(assistant.getByRole('button', { name: '停止', exact: true })).toHaveCount(0);
@@ -229,6 +267,19 @@ async function run() {
   await expect(sendCard.getByText('已完成', { exact: true })).toBeVisible();
   assert.equal(confirmedMessages, 1);
   await assistant.screenshot({ path: path.join(artifacts, 'assistant-panel.png') });
+  await assistant.route('**/assistant/agent/review', route => {
+    const body = route.request().postDataJSON();
+    assert.equal(body.room, 'private_1_2');
+    assert.deepEqual(body.extraRooms, []);
+    return route.fulfill({ json: { code: 200, data: {
+      room: body.room, coverage: { since: '2026-12-01', until: '2026-12-07', analyzedMessages: 3 },
+      topics: [], questions: [], actions: [], decisions: [],
+      answer: [{ text: '下午确认桌面布局', sources: [{id:1}] }]
+    } } });
+  });
+  await assistant.getByLabel('向 AI 助手提问').fill('总结和林晓的聊天');
+  await assistant.getByLabel('向 AI 助手提问').press('Enter');
+  await expect(assistant.getByText(/下午确认桌面布局 〔林晓〕/)).toBeVisible();
   await login(main, 2);
   await expect(assistant.locator('.assistant-root')).toHaveAttribute('data-phase', 'collapsed');
   await assistant.getByRole('button', { name: '展开 AI 助手' }).click();

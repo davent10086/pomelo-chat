@@ -15,6 +15,7 @@ export interface IMessageShowProps {
 }
 // 右侧显示消息项的类型 —— 在client\src\pages\Chat\index.tsx中也被引用
 export interface IMessageItem {
+	assistantActivity?: string[];
 	recalled?: boolean;
 	file_name?: string | null;
 	fileName?: string;
@@ -38,6 +39,7 @@ export interface IMessageItem {
 }
 // 给消息展示组件传递的参数类型
 export interface IChatContentProps {
+	assistantActivity?: string[];
 	fileName?: string | null;
 	messageType: MessageType;
 	messageContent: string;

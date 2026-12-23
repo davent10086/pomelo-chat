@@ -6,6 +6,12 @@ export interface ChatDraft {
 }
 const prefix = 'pomelo-chat.draft.v1.';
 const fallback = new Map<string, ChatDraft>();
+if (typeof window !== 'undefined' && window.pomeloDesktop) {
+	window.addEventListener('storage', event => {
+		if (event.key === null) fallback.clear();
+		else if (event.key.startsWith(prefix)) fallback.delete(event.key);
+	});
+}
 const draftStorage = () => window.pomeloDesktop ? localStorage : sessionStorage;
 export const draftKey = (userId: number, room: string) =>
 	`${prefix}${userId}.${encodeURIComponent(room)}`;
@@ -20,13 +26,17 @@ export function readDraft(key: string): ChatDraft {
 					typeof n === 'number' && Number.isFinite(n)
 						? Math.max(0, Math.min(value.text.length, n))
 						: value.text.length;
-				return { text: value.text, start: position(value.start), end: position(value.end) };
+				const draft = { text: value.text, start: position(value.start), end: position(value.end) };
+				fallback.set(key, draft);
+				return draft;
 			}
 		}
 	} catch {
 		/* In-memory drafts still survive conversation switches. */
 	}
-	return fallback.get(key) || { text: '', start: 0, end: 0 };
+	const empty = { text: '', start: 0, end: 0 };
+	fallback.set(key, empty);
+	return empty;
 }
 export function writeDraft(key: string, draft: ChatDraft) {
 	fallback.set(key, draft);

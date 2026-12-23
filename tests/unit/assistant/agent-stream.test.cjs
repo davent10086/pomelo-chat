@@ -86,6 +86,7 @@ agentStream({ user: { id: 1 }, body: { input: '准备消息草稿并打招呼', 
 		assert.match(output, /data: \[DONE\]/);
 		assert.equal(response.writableEnded, true);
 		assert.equal(metadataExtractions, 1, 'normal streaming chat retains metadata extraction');
+		assert.match(output, /"type":"agent_started","agent":"metadata".*"type":"agent_completed","agent":"metadata"/s);
 		textOnly = true;
 		const { agentChat } = require("../../../server/src/modules/assistant/agent-application");
 		const result = await agentChat({ id: 1 }, { input: '总结', context: { readOnly: true } });

@@ -172,6 +172,7 @@ test("real login, message ACK, suggestions, room isolation, streaming and passwo
         topics: [{ text: '统一接口总结', sources: [] }], decisions: [], questions: [], actions: [], answer: [] } },
     });
   });
+  await page.getByRole('button', { name: '打开柚子助手', exact: true }).click();
   await page.getByRole("button", { name: "帮我跟上", exact: true }).click();
   const summaryDialog = page.getByRole("dialog", { name: /会话回顾/ });
   await summaryDialog.getByRole('button', { name: '开始回顾' }).click();
@@ -193,12 +194,13 @@ test("real login, message ACK, suggestions, room isolation, streaming and passwo
   await expect(
     page.getByText("第一段，第二段", { exact: true }).last(),
   ).toBeVisible();
-  await page.locator("img").first().hover();
+  await page.getByLabel("主菜单").click();
+  await page.getByRole("menuitem", { name: "个人设置", exact: true }).click();
   await page.getByRole("button", { name: /修改密码/ }).click();
   await page.getByPlaceholder("请输入当前密码").fill(a.password);
   await page.getByPlaceholder("请输入新的密码").fill("Changed123!");
   await page.getByPlaceholder("确认新的密码").fill("Changed123!");
-  await page.getByRole("button", { name: /确\s*认/ }).click();
+  await page.getByRole("button", { name: /^确\s*认$/ }).click();
   await expect(page).toHaveURL(/\/login$/);
   const old = await api.post("auth/login", {
     data: { username: a.username, password: a.password },

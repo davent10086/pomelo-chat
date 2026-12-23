@@ -35,6 +35,7 @@ test('review shows honest coverage, follows sources, asks against a snapshot and
 		await expect(page.locator('[data-message-id]').filter({ hasText: '测试延期至周五' })).toBeVisible();
 		const history = await api.get(`message/history?room=${encodeURIComponent(room)}&type=private`, { headers: { Authorization: `Bearer ${token}` } });
 		sourceId = (await history.json()).data.messages[0].id;
+		await page.getByRole('button', { name: '打开柚子助手', exact: true }).click();
 		await page.getByRole('button', { name: '帮我跟上', exact: true }).click();
 		const panel = page.getByRole('dialog', { name: /会话回顾/ });
 		await expect(panel).toBeVisible();
@@ -55,6 +56,7 @@ test('review shows honest coverage, follows sources, asks against a snapshot and
 		await panel.getByRole('button', { name: '填入输入框' }).click();
 		await expect(page.getByLabel('消息输入框')).toHaveValue('请确认周五是否方便安排测试。');
 		await expect(page.locator('[data-message-index]').getByText('请确认周五是否方便安排测试。')).toHaveCount(0);
+		await page.getByRole('button', { name: '打开柚子助手', exact: true }).click();
 		await page.getByRole('button', { name: '帮我跟上', exact: true }).click();
 		await panel.getByRole('button', { name: '继续回顾更早消息' }).click();
 		await expect(panel).toContainText('较早分段的讨论');
@@ -80,6 +82,7 @@ test('cancel, range changes and switching conversations discard late review resu
 	});
 	try {
 		await login(page, a, room);
+		await page.getByRole('button', { name: '打开柚子助手', exact: true }).click();
 		await page.getByRole('button', { name: '帮我跟上', exact: true }).click();
 		const panel = page.getByRole('dialog', { name: /会话回顾/ });
 		await panel.getByRole('button', { name: '开始回顾' }).click();
@@ -93,6 +96,7 @@ test('cancel, range changes and switching conversations discard late review resu
 		await page.locator(`[id="chatList_ai_${a.info.id}"]`).click();
 		await expect(panel).not.toBeVisible();
 		await page.locator(`[id="chatList_${room}"]`).click();
+		await page.getByRole('button', { name: '打开柚子助手', exact: true }).click();
 		await page.getByRole('button', { name: '帮我跟上', exact: true }).click();
 		await expect(panel.getByText('新的回顾结果')).toHaveCount(0);
 	} finally { release(); await api.dispose(); }

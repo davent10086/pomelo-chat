@@ -7,6 +7,12 @@ contextBridge.exposeInMainWorld('pomeloDesktop', {
   rememberAuth: auth => ipcRenderer.invoke('desktop:remember', auth),
   downloadFile: (storagePath, fileName) => ipcRenderer.invoke('desktop:download', storagePath, fileName),
   windowControl: action => ipcRenderer.invoke('desktop:window', action),
+  openAssistant: () => ipcRenderer.invoke('desktop:open-assistant'),
+  onOpenAssistant: callback => {
+    const listener = () => callback();
+    ipcRenderer.on('desktop:open-assistant', listener);
+    return () => ipcRenderer.removeListener('desktop:open-assistant', listener);
+  },
   focusMain: () => ipcRenderer.invoke('desktop:focus-main'),
   getSnapshot: () => ipcRenderer.invoke('desktop:snapshot'),
   publishAuth: auth => ipcRenderer.invoke('desktop:auth', auth),

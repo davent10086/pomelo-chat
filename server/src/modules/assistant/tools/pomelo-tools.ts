@@ -1,3 +1,10 @@
+import { requestUsage } from '../usage';
+import { readAttachment } from './attachment';
+import {
+	conversationDirectory,
+	joinedRoomMembers,
+	resolveMessageRecipient
+} from '../../social/public';
 import * as repository from '../repository';
 import { accessibleRoomType, searchVisibleContacts, searchJoinedGroups } from '../../social/public';
 import { searchRoomMessages, messageContextById, recentRoomMessages } from '../../messaging/public';
@@ -9,8 +16,13 @@ import { assertToolRateLimit, ToolExecutionError, toolErrorResult } from './tool
 export interface PomeloToolContext {
 	userId: number;
 	currentRoom?: string;
+	signal?: AbortSignal;
+	roomScope?: string;
+	budget?: { calls: number; reviews: number; attachments: number };
+	seenTasks?: Set<number>;
 	confirmationId?: string;
 	/** Owned by one Agent invocation; never shared across requests. */
+	reads?: Map<string, Promise<Record<string, unknown>>>;
 	memoryReads?: Map<string, Promise<Record<string, unknown>>>;
 }
 
@@ -38,6 +50,7 @@ interface PomeloToolSpec extends Omit<PomeloToolDefinition, 'inputSchema' | 'out
 }
 
 interface RecentMessageRow {
+	file_name?: string | null;
 	id: number;
 	room?: string;
 	sender_id: number | string;
@@ -87,12 +100,26 @@ const recentMessagesSchema = z.object({
 });
 
 const searchMessagesSchema = z.object({
+	reviewQuestion: z
+		.string()
+		.trim()
+		.min(1)
+		.max(1500)
+		.optional()
+		.describe(
+			'Optional evidence-based multi-room synthesis with one earlier-page retry. Use with rooms and dates only. Defaults to last 7 days.'
+		),
 	room: z.string().min(1).max(255).optional().describe('Room id; defaults to the current room.'),
-	query: z.string().trim().min(1).max(120).describe('Literal keyword to find in text messages.'),
+	query: z.string().trim().min(1).max(100).optional(),
+	rooms: z.array(z.string().min(1).max(128)).min(1).max(5).optional(),
+	senderId: z.number().int().positive().optional(),
+	mediaType: z.enum(['text', 'image', 'file', 'video']).optional(),
+	unreadOnly: z.boolean().optional(),
+	mentionedMe: z.boolean().optional(),
 	since: z.iso.date().optional().describe('First date to include, YYYY-MM-DD.'),
 	until: z.iso.date().optional().describe('Last date to include, YYYY-MM-DD.'),
 	beforeId: z.number().int().positive().optional().describe('Cursor from a previous result.'),
-	limit: z.number().int().min(1).max(20).optional().describe('At most 20 matches; defaults to 10.')
+	limit: z.number().int().min(1).max(50).optional()
 });
 
 const messageContextSchema = z.object({
@@ -102,6 +129,8 @@ const messageContextSchema = z.object({
 });
 
 const listTasksSchema = z.object({
+	query: z.string().trim().min(1).max(100).optional(),
+	due: z.string().trim().min(1).max(100).optional(),
 	status: z.enum(['open', 'completed', 'all']).optional().describe('Defaults to open.'),
 	sourceRoom: z.string().min(1).max(255).optional().describe('Optional source room filter.'),
 	beforeId: z.number().int().positive().optional().describe('Cursor from a previous result.'),
@@ -167,6 +196,10 @@ const presentMessage = (item: RecentMessageRow) => ({
 	created_at: item.created_at
 });
 const messageOutput = z.object({
+	room: z.string().optional(),
+	fromMe: z.boolean().optional(),
+	senderId: z.union([z.string(), z.number()]).optional(),
+	fileName: z.string().optional(),
 	id: z.number(),
 	sender: z.union([z.string(), z.number()]),
 	content: z.string(),
@@ -176,7 +209,21 @@ const messageOutput = z.object({
 const pageOutput = { hasMore: z.boolean(), nextBeforeId: z.number().optional() };
 const toolOutputs = {
 	get_recent_messages: z.object({ messages: z.array(messageOutput) }),
-	search_messages: z.object({ matches: z.array(messageOutput), ...pageOutput }),
+	search_messages: z.object({
+		matches: z.array(messageOutput),
+		review: z
+			.object({
+				coverage: z.unknown(),
+				items: z.array(
+					z.object({
+						text: z.string(),
+						sources: z.array(z.object({ id: z.number(), room: z.string().optional() }))
+					})
+				)
+			})
+			.optional(),
+		...pageOutput
+	}),
 	get_message_context: z.object({
 		found: z.literal(true),
 		room: z.string(),
@@ -237,6 +284,97 @@ const toolOutputs = {
 
 const pomeloToolSpecs: PomeloToolSpec[] = [
 	{
+		name: 'find_conversations',
+		kind: 'read',
+		description:
+			'Find accessible private chats and groups by name/username, or list by recent activity. Returns room IDs, unread counts and chatType. Clarify ambiguous matches.',
+		schema: z.object({
+			query: z.string().trim().min(1).max(100).optional(),
+			type: z.enum(['private', 'group', 'all']).optional(),
+			unreadOnly: z.boolean().optional(),
+			limit: z.number().int().min(1).max(30).optional(),
+			offset: z.number().int().min(0).max(10000).optional()
+		}),
+		output: z.object({
+			conversations: z.array(
+				z.object({
+					room: z.string(),
+					name: z.string(),
+					username: z.string().nullable(),
+					receiverId: z.number(),
+					chatType: z.enum(['group', 'private']),
+					unreadCount: z.coerce.number(),
+					updatedAt: z.string().nullable()
+				})
+			),
+			hasMore: z.boolean()
+		}),
+		run: async ({ userId }, args) => {
+			const limit = Number(args.limit) || 10;
+			const rows = await conversationDirectory(
+				userId,
+				asText(args.query),
+				asText(args.type) || 'all',
+				!!args.unreadOnly,
+				limit + 1,
+				Number(args.offset) || 0
+			);
+			return { conversations: rows.slice(0, limit), hasMore: rows.length > limit };
+		}
+	},
+	{
+		name: 'get_conversation_info',
+		kind: 'read',
+		description:
+			'Get a private contact or group creator, announcement and members. Continue after the last member id when hasMore.',
+		schema: z.object({
+			room: z.string().min(1).max(128),
+			afterId: z.number().int().positive().optional()
+		}),
+		output: z.object({
+			room: z.string(),
+			chatType: z.enum(['group', 'private']),
+			name: z.string(),
+			receiverId: z.number(),
+			creatorId: z.number().optional(),
+			announcement: z.string().nullable().optional(),
+			members: z.array(z.object({ id: z.number(), name: z.string() })).optional(),
+			hasMore: z.boolean()
+		}),
+		run: async ({ userId, roomScope: restricted }, args) => {
+			const room = asText(args.room);
+			const type = await accessibleRoomType(userId, room);
+			const target = type && (await resolveMessageRecipient(userId, room, type));
+			if (!target || (args.room && restricted && restricted !== room))
+				throw new ToolExecutionError('TARGET_UNAVAILABLE', 'Room unavailable.');
+			if (type === 'private') return { ...target, hasMore: false };
+			const rows = await joinedRoomMembers(userId, room, Number(args.afterId) || 0);
+			return {
+				...target,
+				creatorId: rows[0]?.creatorId,
+				announcement: rows[0]?.announcement,
+				members: rows.slice(0, 50),
+				hasMore: rows.length > 50
+			};
+		}
+	},
+	{
+		name: 'read_attachment',
+		kind: 'read',
+		description:
+			'Read a visible attachment via messageId only. UTF-8 text, PDF text (12 pages), PNG/JPEG OCR. Only for requested file analysis. No URLs.',
+		schema: z.object({ messageId: z.number().int().positive().safe() }),
+		output: z.object({
+			room: z.string(),
+			messageId: z.number(),
+			fileName: z.string(),
+			text: z.string(),
+			truncated: z.boolean()
+		}),
+		run: async (ctx, args) =>
+			readAttachment(ctx.userId, Number(args.messageId), ctx.signal, ctx.roomScope)
+	},
+	{
 		name: 'get_recent_messages',
 		output: toolOutputs.get_recent_messages,
 		description:
@@ -251,9 +389,11 @@ const pomeloToolSpecs: PomeloToolSpec[] = [
 			);
 			return {
 				messages: messages.map(item => ({
+					fromMe: Number(item.sender_id) === context.userId,
 					id: item.id,
 					sender: item.sender_name || item.sender_username || item.sender_id,
-					content: item.content,
+					content: item.media_type === 'text' ? item.content : '',
+					fileName: item.file_name || undefined,
 					type: item.media_type,
 					created_at: item.created_at
 				}))
@@ -264,31 +404,95 @@ const pomeloToolSpecs: PomeloToolSpec[] = [
 		name: 'search_messages',
 		output: toolOutputs.search_messages,
 		description:
-			'Search text messages in one room visible to the current user. Returns message ids and short excerpts for follow-up context lookup.',
+			'Read or search visible messages newest first, up to 5 rooms per call. Omit query for recent/history. Query matches text, or filenames with mediaType file/image/video. Dates are Shanghai. mentionedMe uses literal @name. Page back with nextBeforeId.',
 		kind: 'read',
 		schema: searchMessagesSchema,
 		run: async (context, args) => {
-			const room = asText(args.room) || context.currentRoom || '';
-			const type = await accessibleRoomType(context.userId, room);
-			if (!type)
-				throw new ToolExecutionError('TARGET_UNAVAILABLE', 'Room is unavailable or inaccessible.');
-			const result = await searchRoomMessages(context.userId, room, type, {
-				query: asText(args.query),
-				since: args.since as string | undefined,
-				until: args.until as string | undefined,
-				beforeId: args.beforeId as number | undefined,
-				limit: Number(args.limit) || 10
-			});
-			if (!result)
-				throw new ToolExecutionError('TARGET_UNAVAILABLE', 'Room is unavailable or inaccessible.');
-			return {
-				matches: result.messages.map(item => ({
-					...presentMessage(item),
-					content: item.content.slice(0, 240)
-				})),
-				hasMore: result.hasMore,
-				nextBeforeId: result.hasMore ? result.nextBeforeId : undefined
-			};
+			const rooms = [
+				...new Set(
+					(args.rooms as string[] | undefined) || [asText(args.room) || context.currentRoom || '']
+				)
+			];
+			if (context.roomScope && rooms.some(room => room !== context.roomScope))
+				throw new ToolExecutionError('TARGET_UNAVAILABLE', 'Outside current conversation.');
+			if (args.rooms && args.room)
+				throw new ToolExecutionError('INVALID_ARGUMENTS', 'Use room or rooms, not both.');
+			if (args.reviewQuestion) {
+				if (
+					Object.keys(args).some(
+						key => !['room', 'rooms', 'since', 'until', 'reviewQuestion'].includes(key)
+					) ||
+					!rooms[0] ||
+					!!args.since !== !!args.until
+				)
+					throw new ToolExecutionError(
+						'INVALID_ARGUMENTS',
+						'Supply rooms and both dates or neither date for a review.'
+					);
+				const { normalizeReviewInput, runConversationReview } =
+					await import('../conversation-review');
+				const scope = normalizeReviewInput({
+					room: rooms[0],
+					extraRooms: rooms.slice(1).map(room => ({ room })),
+					question: args.reviewQuestion,
+					range: args.since
+						? { preset: 'custom', since: args.since, until: args.until }
+						: { preset: 'week' }
+				});
+				const result = await runConversationReview(context.userId, scope, context.signal);
+				return {
+					matches: [],
+					hasMore:
+						result.coverage.hasEarlier ||
+						('rooms' in result.coverage && result.coverage.rooms.some(r => r.partial)),
+					review: {
+						coverage: result.coverage,
+						items: [
+							...result.answer,
+							...result.decisions,
+							...result.actions,
+							...result.topics,
+							...result.questions
+						]
+					}
+				};
+			}
+			const limit = Number(args.limit) || 20;
+			const mediaType = args.mediaType as RecentMessageRow['media_type'] | undefined;
+			const keyword = asText(args.query);
+			const byFile = mediaType && mediaType !== 'text';
+			const pages = await Promise.all(
+				rooms.map(async room => {
+					const type = await accessibleRoomType(context.userId, room);
+					const page =
+						type &&
+						(await searchRoomMessages(context.userId, room, type, {
+							query: byFile ? undefined : keyword,
+							fileQuery: byFile ? keyword : undefined,
+							since: args.since as string | undefined,
+							until: args.until as string | undefined,
+							senderId: args.senderId as number | undefined,
+							mediaType,
+							visibleOnly: true,
+							unreadOnly: !!args.unreadOnly,
+							mentionedMe: !!args.mentionedMe,
+							beforeId: args.beforeId as number | undefined,
+							limit
+						}));
+					if (!page) throw new ToolExecutionError('TARGET_UNAVAILABLE', 'Room unavailable.');
+					return page;
+				})
+			);
+			const rows = pages.flatMap(page => page.messages).sort((a, b) => b.id - a.id);
+			const hasMore = rows.length > limit || pages.some(page => page.hasMore);
+			const matches = rows.slice(0, limit).map(row => ({
+				...presentMessage(row),
+				room: row.room,
+				senderId: row.sender_id,
+				fromMe: Number(row.sender_id) === context.userId,
+				fileName: row.file_name || undefined
+			}));
+			return { matches, hasMore, nextBeforeId: hasMore ? matches.at(-1)?.id : undefined };
 		}
 	},
 	{
@@ -306,7 +510,7 @@ const pomeloToolSpecs: PomeloToolSpec[] = [
 				Number(args.before ?? 3),
 				Number(args.after ?? 3)
 			);
-			if (!result)
+			if (!result || (context.roomScope && context.roomScope !== result.room))
 				throw new ToolExecutionError(
 					'TARGET_UNAVAILABLE',
 					'Message is unavailable or inaccessible.'
@@ -315,7 +519,7 @@ const pomeloToolSpecs: PomeloToolSpec[] = [
 				found: true,
 				room: result.room,
 				focusId: messageId,
-				messages: result.messages.map(presentMessage)
+				messages: result.messages.filter(row => !row.recalled_at).map(presentMessage)
 			};
 		}
 	},
@@ -332,6 +536,15 @@ const pomeloToolSpecs: PomeloToolSpec[] = [
 			if (args.status !== 'all') {
 				conditions.push('status = ?');
 				values.push(args.status || 'open');
+			}
+			for (const [key, column] of [
+				['query', 'title'],
+				['due', 'due']
+			]) {
+				if (args[key]) {
+					conditions.push('LOCATE(?, ' + column + ') > 0');
+					values.push(args[key]);
+				}
 			}
 			if (args.sourceRoom) {
 				conditions.push('source_room = ?');
@@ -497,6 +710,19 @@ const pomeloToolSpecs: PomeloToolSpec[] = [
 	}
 ];
 
+// Legacy names remain callable by old clients and internal specialist nodes.
+const internalNames = new Set([
+	'get_recent_messages',
+	'search_contacts',
+	'search_groups',
+	'list_my_tasks',
+	'extract_todos',
+	'suggest_replies'
+]);
+pomeloToolSpecs.push({
+	...pomeloToolSpecs.find(spec => spec.name === 'list_my_tasks')!,
+	name: 'search_tasks'
+});
 export const pomeloToolDefinitions: PomeloToolDefinition[] = pomeloToolSpecs.map(
 	({ name, description, kind, schema, output }) => ({
 		name,
@@ -506,6 +732,8 @@ export const pomeloToolDefinitions: PomeloToolDefinition[] = pomeloToolSpecs.map
 		outputSchema: z.toJSONSchema(output)
 	})
 );
+
+export const publicTools = pomeloToolDefinitions.filter(item => !internalNames.has(item.name));
 
 export const executePomeloTool = async (
 	context: PomeloToolContext,
@@ -537,11 +765,29 @@ export const executePomeloTool = async (
 			'INVALID_ARGUMENTS',
 			parsed.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ')
 		);
+	context.signal?.throwIfAborted();
 	const run = async (): Promise<Record<string, unknown>> => {
+		const budget = context.budget;
+		if (
+			budget &&
+			(++budget.calls > 10 ||
+				(call.name === 'read_attachment' && ++budget.attachments > 2) ||
+				(call.name === 'search_messages' && call.args?.reviewQuestion && ++budget.reviews > 1))
+		)
+			throw new ToolExecutionError(
+				'RATE_LIMITED',
+				'Request budget reached. Report partial coverage.'
+			);
 		await assertToolRateLimit(context.userId);
 		try {
 			const result = await spec.run(context, parsed.data as Record<string, unknown>);
-			return spec.output.parse(JSON.parse(JSON.stringify(result))) as Record<string, unknown>;
+			const output = spec.output.parse(JSON.parse(JSON.stringify(result))) as Record<
+				string,
+				unknown
+			>;
+			if (call.name === 'search_tasks' && Array.isArray(output.tasks))
+				for (const task of output.tasks) context.seenTasks?.add(task.id);
+			return output;
 		} catch (error) {
 			if (error instanceof ToolExecutionError) throw error;
 			console.error(`[assistant-tool] ${call.name} failed`);
@@ -551,11 +797,29 @@ export const executePomeloTool = async (
 			);
 		}
 	};
-	if (call.name !== 'search_memory' || !context.memoryReads) return run();
-	const args = parsed.data as { query?: string; limit?: number };
-	const key = JSON.stringify([context.userId, args.query || '', args.limit ?? 8]);
-	const cache = context.memoryReads;
+	const cache = context.reads || (call.name === 'search_memory' ? context.memoryReads : undefined);
+	if (!cache || spec.kind !== 'read') return run();
+	const args = { ...(parsed.data as Record<string, unknown>) };
+	if (call.name === 'search_memory') {
+		args.query ??= '';
+		args.limit ??= 8;
+	}
+	if (call.name === 'search_messages') {
+		args.limit ??= 20;
+		if (Array.isArray(args.rooms) && !args.room && !args.reviewQuestion)
+			args.rooms = [...new Set(args.rooms)].sort();
+		else if (!args.rooms) args.room ??= context.currentRoom;
+	}
+	const key = JSON.stringify([
+		context.userId,
+		context.currentRoom,
+		context.roomScope,
+		call.name,
+		Object.entries(args).sort(([a], [b]) => a.localeCompare(b))
+	]);
 	let pending = cache.get(key);
+	const usage = requestUsage.getStore();
+	if (pending && usage) usage.cacheHits++;
 	if (!pending) {
 		pending = run();
 		cache.set(key, pending);
@@ -573,7 +837,12 @@ export const buildPomeloChatTools = (
 	options: { exclude?: string[] } = {}
 ) =>
 	pomeloToolSpecs
-		.filter(spec => spec.kind !== 'write' && !options.exclude?.includes(spec.name))
+		.filter(
+			spec =>
+				spec.kind === 'read' &&
+				!internalNames.has(spec.name) &&
+				!options.exclude?.includes(spec.name)
+		)
 		.map(spec =>
 			tool(
 				async args => {

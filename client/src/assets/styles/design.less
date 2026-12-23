@@ -1,0 +1,62 @@
+@import (reference) './variables.less';
+
+:root {
+	--dark-surface: #192534;
+	--dark-ink: #edf3fa;
+	--dark-muted: #a5b5c9;
+	--dark-soft: #233449;
+	--dark-active: #233f60;
+	--dark-accent: #78baff;
+	--dark-bubble: #214c78;
+	--dark-line: #30445c;
+	--dark-wall: #101b29;
+	--dark-border: #425a74;
+	--success: #389E64;
+	--line-subtle: @item-border-color;
+	--primary: @primary-antd-color;
+	--surface: @primary-color;
+	--ink: @font-color;
+	--muted: @font-color-lighter;
+	--soft: @deeply-border_bg-color;
+	--active: @shadow-border_bg-color;
+	--accent: @primary-antd-color;
+	--bubble: @message-self-bg;
+	--line: @primary-border_bg-color;
+	--wall: @deeply-border_bg-color;
+	--rail: @sider-bg-color;
+	--icon: #60738a;
+	--danger: #ed5b58;
+	--text-caption: 12px;
+	--text-body: 14px;
+	--text-chat: 15px;
+	--text-heading: 16px;
+	--radius-control: 8px;
+	--radius-card: 12px;
+	--radius-composer: 16px;
+	--space-sm: 8px;
+	--space-md: 12px;
+	--space-lg: 16px;
+	--motion-fast: 140ms;
+}
+.pomeloSurface, .assistant-root, .desktop-titlebar {
+	button:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+	button { transition: background-color var(--motion-fast), color var(--motion-fast); }
+}
+@media (prefers-reduced-motion: reduce) {
+	:root { --motion-fast: 0ms; }
+}
+
+.pomeloWeb[data-dark=true], html.desktop-dark {
+	color-scheme: dark;
+	--rail: var(--dark-wall);
+	--icon: var(--dark-muted);
+	--surface: var(--dark-surface);
+	--ink: var(--dark-ink);
+	--muted: var(--dark-muted);
+	--soft: var(--dark-soft);
+	--active: var(--dark-active);
+	--accent: var(--dark-accent);
+	--bubble: var(--dark-bubble);
+	--line: var(--dark-line);
+	--wall: var(--dark-wall);
+}

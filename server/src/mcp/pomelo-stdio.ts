@@ -5,7 +5,7 @@ import { serveStdio } from '@modelcontextprotocol/server/stdio';
 
 import {
 	executePomeloTool,
-	pomeloToolDefinitions,
+	publicTools,
 	type PomeloToolContext
 } from '../modules/assistant/public';
 
@@ -33,7 +33,7 @@ export const createPomeloMcpServer = (context: PomeloToolContext): McpServer => 
 		}
 	);
 
-	for (const definition of pomeloToolDefinitions.filter(item => item.kind !== 'write')) {
+	for (const definition of publicTools.filter(item => item.kind !== 'write')) {
 		server.registerTool(
 			definition.name,
 			{

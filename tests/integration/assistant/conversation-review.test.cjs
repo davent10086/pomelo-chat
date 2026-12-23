@@ -83,6 +83,39 @@ test('review HTTP endpoint enforces identity and room scope, reads real paginate
     assert.equal(followup.data.answer.length, 1);
     for (const table of ['assistant_action', 'assistant_task', 'assistant_memory'])
       assert.equal((await Query(`SELECT COUNT(*) AS total FROM ${table}`))[0].total, 0);
+    const { executePomeloTool } = require('../../../server/src/modules/assistant/tools/pomelo-tools');
+    const tool = (name,args,user=owner)=>executePomeloTool({userId:user.id},{name,args});
+    const directory = await tool('find_conversations',{query:'review_peer'});
+    assert.equal(directory.conversations[0].room,'review-room');
+    assert.deepEqual((await tool('find_conversations',{},outsider)).conversations,[]);
+    const g=await Query('INSERT INTO group_chat SET ?', {name:'项目群',room:'review-group',creator_id:owner.id,announcement:'周五开会'});
+    await Query('INSERT INTO group_members SET ?', {user_id:owner.id,nickname:owner.username,group_id:g.insertId});
+    const info=await tool('get_conversation_info',{room:'review-group'});
+    assert.equal(info.members[0].id,owner.id);
+    assert.equal(info.announcement,'周五开会');
+    await assert.rejects(tool('get_conversation_info',{room:'review-group'},outsider),{code:'TARGET_UNAVAILABLE'});
+    const found = await tool('search_messages',{rooms:['review-room','review-group'],senderId:peer.id,limit:3});
+    assert.equal(found.matches.length,3);
+    assert.equal(found.matches[0].room,'review-room');
+    await assert.rejects(tool('search_messages',{rooms:['review-room','blocked']}),{code:'TARGET_UNAVAILABLE'});
+    const {createPendingAction,confirmAction}=require('../../../server/src/modules/assistant/actions');
+    const task=await Query('INSERT INTO assistant_task SET ?',{user_id:owner.id,title:'测试事项'});
+    const change=(operation,user=owner)=>createPendingAction(user.id,'change_task',{operation,id:task.insertId,due:'明天'});
+    await assert.rejects(change('delete',outsider));
+    const stale=await change('delete');
+    const edit=await change('edit');
+    assert.equal(edit.payload.before.due,null);
+    assert.equal(edit.payload.after.due,'明天');
+    assert.notEqual((await confirmAction(outsider,edit)).code,200);
+    assert.equal((await confirmAction(owner,edit)).code,200);
+    assert.equal((await confirmAction(owner,edit)).data.alreadyConfirmed,true);
+    assert.notEqual((await confirmAction(owner,stale)).code,200);
+    assert.equal((await tool('search_tasks',{query:'测试',due:'明天'})).tasks.length,1);
+    for(const operation of ['complete','reopen','delete']){
+      const action=await change(operation);
+      assert.equal((await confirmAction(owner,action)).code,200);
+    }
+    assert.equal((await tool('search_tasks',{status:'all'})).tasks.length,0);
     revoke = () => Query('DELETE FROM friend WHERE group_id = ?', [group.insertId]);
     assert.equal((await call(owner.token)).code, 1007, 'revocation during model generation prevents disclosure');
   } finally {

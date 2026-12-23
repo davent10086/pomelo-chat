@@ -1,3 +1,12 @@
+import { selectSuggestion } from '@/features/assistant/recipient';
+import {
+	recipientIntent,
+	resolveRecipient,
+	type Reference,
+	type Recipient
+} from '@/features/assistant/recipient';
+import { reviewRequest } from '@/features/assistant/reviewRequest';
+import type { Plan, Selection } from '@/features/assistant/reviewScope';
 import { useCallback, useState } from 'react';
 
 import { IMessageItem } from '@/components/MessageShow/type';
@@ -10,6 +19,7 @@ export const AI_USERNAME = 'ai-assistant';
 
 export interface AgentAction {
 	type:
+		| 'change_task'
 		| 'create_tasks'
 		| 'send_message'
 		| 'external_mcp'
@@ -93,10 +103,15 @@ export interface AgentResponse {
 }
 
 export interface AgentReplyResult extends AgentResponse {
+	selection?: Selection;
+	resolvedTarget?: Recipient;
+	selected?: Reference;
 	text: string;
 }
 
 interface GenerateReplyOptions {
+	reference?: Reference;
+	review?: { plan: Plan; current?: Selection['rooms'][number]; previous?: Selection };
 	/** Desktop callers need to distinguish failure/cancellation from successful completion. */
 	throwOnError?: boolean;
 	signal?: AbortSignal;
@@ -152,17 +167,42 @@ export const useAiAssistant = (user: IUserInfo) => {
 				memoryEnabled: options.memoryEnabled !== false
 			};
 			try {
+				if (options.review) {
+					const { plan, current, previous } = options.review;
+					const result = await reviewRequest(userText, plan, options.signal, current, previous);
+					return { ...result, content: result.text, actions: [] };
+				}
+				const choice = selectSuggestion(userText, options.reference);
+				if (choice) return { ...choice, content: choice.text, actions: [] };
+				const intent = recipientIntent(userText, options.reference);
+				let resolvedTarget: Recipient | undefined;
+				if (intent) {
+					const resolved = await resolveRecipient(intent, options.reference, options.signal);
+					if (typeof resolved === 'string')
+						return { text: resolved, content: resolved, actions: [] };
+					resolvedTarget = resolved.target;
+					if (resolved.action) {
+						const text = '请核对给' + resolvedTarget.name + '的消息，确认后才会发送。';
+						return { text, content: text, actions: [resolved.action], resolvedTarget };
+					}
+					context.currentChatType = resolvedTarget.type;
+					context.currentReceiverId = resolvedTarget.receiverId;
+					if (options.room !== resolvedTarget.room) context.recentMessagesText = '';
+					if (intent.edit && options.reference?.draft)
+						context.recentMessagesText = '上一轮待修改草稿（仅正文）：' + options.reference.draft;
+				}
+				const room = resolvedTarget?.room || options.room;
 				const agentData = options.onDelta
 					? await streamAgentReply(
 							userText,
-							options.room,
+							room,
 							context,
 							options.onDelta,
 							options.onEvent,
 							options.signal
 						)
-					: await requestAgentReply(userText, context, options.signal, options.room);
-				return { ...agentData, text: buildAgentDisplayText(agentData) };
+					: await requestAgentReply(userText, context, options.signal, room);
+				return { ...agentData, resolvedTarget, text: buildAgentDisplayText(agentData) };
 			} catch (error) {
 				if (options.throwOnError || options.signal?.aborted) throw error;
 				const errorText =

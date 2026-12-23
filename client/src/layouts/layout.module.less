@@ -21,7 +21,7 @@
 
 	.leftContainer {
 		flex: 0 0 60px;
-		background-color: #E9EFF5; // 窄侧边栏用 #EDEDED，贴近微信
+		background-color: var(--rail);
 		display: flex;
 		align-items: center;
 		flex-direction: column;
@@ -175,6 +175,30 @@
     }
 }
 
-.container .leftContainer .iconList ul button { display: flex; align-items: center; justify-content: center; margin: 6px 0; border-radius: 13px; font-size: 21px; transition: background 120ms, color 120ms; }
-.container .leftContainer .iconList ul button.navSelected { background: #DCEEFF; color: #3390EC; }
-.container .leftContainer .iconList ul button:focus-visible { outline: 2px solid #3390EC; outline-offset: 2px; }
+.container .leftContainer .iconList ul button { display: flex; align-items: center; justify-content: center; margin: 6px 0; border-radius: 13px; font-size: 21px; transition: background var(--motion-fast), color var(--motion-fast); }
+.container .leftContainer .iconList ul button.navSelected { background: var(--bubble); color: var(--primary); }
+.container .leftContainer .iconList ul button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+.container .leftContainer {
+	.avatar { flex: none; padding: 0; border: 0; border-radius: var(--radius-card); background: transparent; img { object-fit: cover; border-radius: inherit; } }
+	.iconList ul button { color: var(--icon); }
+}
+:global(.desktop-main-surface) .parentContainer {
+	min-height: 0;
+	.container {
+		height: 100%;
+		.leftContainer {
+			flex: 0 0 66px; background: var(--rail); border-right: 1px solid var(--line);
+			.avatar { margin: 16px 0 20px; }
+			.iconList { flex: 1; height: auto; padding-bottom: 10px; }
+			.iconList ul button {
+				position: relative; width: 44px; height: 44px; margin: 4px 0; border-radius: var(--radius-card);
+				&:hover { background: var(--active); color: var(--accent); }
+				&.navSelected { color: var(--primary); background: var(--surface); box-shadow: 0 2px 5px #202c3c0c; }
+				&.navSelected::before { content: ''; position: absolute; left: -11px; width: 3px; height: 22px; border-radius: 0 3px 3px 0; background: var(--primary); }
+				&.assistantLauncher { margin-top: 18px; color: var(--primary); }
+				&.assistantLauncher::before { content: ''; position: absolute; top: -10px; height: 1px; width: 30px; background: var(--line); }
+			}
+		}
+	}
+}

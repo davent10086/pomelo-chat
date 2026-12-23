@@ -4,7 +4,7 @@ import { CommonStatus } from '../../shared/status';
 import { isChatType } from './contracts';
 import { formatHistoryMessages } from './queries';
 import {
-	searchRoomMessages,
+	searchRoomMessages, searchAllMessages,
 	contextRoomMessages,
 	resolveRoomMessages,
 	validateSearch,
@@ -41,6 +41,11 @@ const handle =
 		}
 	};
 export const searchMessages = handle(async (actor, parameters) => {
+	if (parameters.scope === 'all') {
+		const result = await searchAllMessages(actor.id, optionalText(parameters.query) || '',
+			parameters.beforeId === undefined ? undefined : Number(parameters.beforeId));
+		return success({ messages: formatHistoryMessages(result.messages), hasMore: result.hasMore });
+	}
 	const { room, type } = roomParams(parameters);
 	const options: SearchOptions = {
 		query: optionalText(parameters.query),

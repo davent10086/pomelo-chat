@@ -305,3 +305,61 @@
   .chat_tool_btn { right: 12px; bottom: 10px; height: 34px; :global(.ant-btn) { height: 34px; border-radius: 11px; } }
  }
 }
+
+:global(.pomeloWeb) .chat_tool {
+	position: relative; flex-direction: row; align-items: end; height: auto;
+	border: 1px solid var(--line); background: var(--surface); border-radius: 18px 18px 5px 18px;
+	box-shadow: 0 2px 6px #202c3c12; padding: 0 8px; margin-right: 64px;
+	&:focus-within { border-color: var(--primary); }
+	.chat_tool_input {
+		flex: 1; min-width: 0; padding: 15px 6px; background: transparent;
+		textarea, textarea:focus-visible { display: block; font-size: 16px; padding: 0; line-height: 24px; color: var(--ink); background: transparent; box-shadow: none; }
+		:global(.ant-spin-nested-loading), :global(.ant-spin-container) { height: auto; }
+	}
+	.chat_tool_item { display: contents;
+		> button { order: 1; margin-bottom: 8px; }
+		> button:first-child { order: -1; }
+		.assistTool {
+			display: grid; place-items: center; border-radius: 50%; width: 36px; height: 38px;
+			font-size: 20px; color: var(--muted); background: transparent; cursor: pointer;
+			span:last-child { display: none; }
+			&:hover { background: var(--active); color: var(--accent); }
+		}
+	}
+	.chat_tool_btn {
+		position: absolute; bottom: -1px; right: -65px; padding: 0; height: 54px;
+		:global(.ant-btn) { width: 54px; min-width: 54px; height: 54px; border-radius: 50%; background: var(--primary); padding: 0; font-size: 23px; color: white; }
+	}
+	.suggestionBox { position: absolute; bottom: calc(100% + 6px); left: 0; width: 100%; padding: 12px; margin: 0; }
+}
+.emoji_list { display: grid; grid-template-columns: repeat(7, 34px); max-height: 220px; overflow-y: auto; }
+.emoji_item { font-size: 20px; cursor: pointer; background: transparent; padding: 3px; }
+
+:global(.desktop-main-surface) .chat_tool {
+	position: relative; border: 1px solid var(--line); border-radius: var(--radius-composer); background: var(--surface);
+	&:focus-within { border-color: #96c6f6; box-shadow: 0 0 0 2px #3390ec10; }
+	.chat_tool_input {
+		flex: 1; order: 0; padding: 14px 16px 6px; background: transparent;
+		textarea, textarea:focus-visible { background: transparent; color: var(--ink); font-size: var(--text-chat); line-height: 1.55; box-shadow: none; padding: 0; }
+	}
+	.chat_tool_item { order: 1; flex: none; align-items: center; padding: 0 94px 10px 10px;
+		.leftIcons, .rightIcons { button.toolIcon { margin: 0 2px; color: var(--icon); } }
+		.leftIcons .assistTool { color: var(--accent); background: var(--active); border-radius: var(--radius-control); }
+		@container (max-width: 448px) { .leftIcons .assistTool span:last-child { display: none; } }
+		@container (max-width: 360px) {
+			padding-inline: 4px 66px;
+			.leftIcons, .rightIcons { button.toolIcon { width: 26px; margin: 0; } }
+		}
+	}
+	.chat_tool_btn {
+		position: absolute; right: 12px; bottom: 10px; height: 34px; padding: 0;
+		:global(.ant-btn) { min-width: 72px; height: 34px; border-radius: 9px; font-size: var(--text-body); background: var(--primary); }
+		@container (max-width: 360px) { right: 6px; :global(.ant-btn) { min-width: 54px; padding: 0 6px; } }
+	}
+	.suggestionBox { position: absolute; bottom: 52px; left: 10px; width: calc(100% - 20px); padding: 12px; z-index: 5; margin: 0; }
+}
+
+:global(.pomeloSurface) .chat_tool .suggestionBox {
+	background: var(--surface); border-color: var(--line); color: var(--ink);
+	button, .preview { color: var(--ink); }
+}

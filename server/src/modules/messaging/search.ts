@@ -7,6 +7,10 @@ export interface SearchOptions {
 	since?: string;
 	until?: string;
 	senderId?: number;
+	unreadOnly?: boolean;
+	mentionedMe?: boolean;
+	visibleOnly?: boolean;
+	fileQuery?: string;
 	mediaType?: 'text' | 'image' | 'video' | 'file';
 	beforeId?: number;
 	afterId?: number;
@@ -40,6 +44,18 @@ export const validateSearch = (options: SearchOptions) => {
 	if (options.query && options.mediaType && options.mediaType !== 'text')
 		throw new Error('invalid keyword/media combination');
 };
+export async function searchAllMessages(userId: UserId, query: string, beforeId?: number) {
+	validateSearch({ query, beforeId });
+	if (!query) throw new Error('invalid query');
+	const pattern = '%' + query.replace(/[!%_]/g, char => '!' + char) + '%';
+	const rows = await readModel.searchAccessibleMessages<SearchRow[]>(
+		Number(userId),
+		pattern,
+		beforeId
+	);
+	return { messages: rows.slice(0, 20), hasMore: rows.length > 20 };
+}
+
 export const searchRoomMessages = async (
 	userId: UserId,
 	room: string,
@@ -50,6 +66,28 @@ export const searchRoomMessages = async (
 	if (!(await authorizeChatRoom(userId, room, type))) return null;
 	const conditions = ['m.room = ?', 'm.type = ?'];
 	const values: unknown[] = [room, type];
+	if (options.visibleOnly) conditions.push('m.recalled_at IS NULL');
+	if (options.unreadOnly) {
+		if (type === 'private') {
+			conditions.push('m.receiver_id = ? AND m.status = 0');
+			values.push(userId);
+		} else {
+			conditions.push(
+				'm.sender_id <> ? AND m.room_seq > COALESCE((SELECT last_read_seq FROM conversation_read WHERE conversation_id=m.conversation_id AND user_id=?),0)'
+			);
+			values.push(userId, userId);
+		}
+	}
+	if (options.mentionedMe) {
+		conditions.push(
+			"m.media_type='text' AND EXISTS (SELECT 1 FROM user me WHERE me.id=? AND (LOCATE(CONCAT('@',me.username),m.content)>0 OR LOCATE(CONCAT('@',NULLIF(me.name,'')),m.content)>0))"
+		);
+		values.push(userId);
+	}
+	if (options.fileQuery) {
+		conditions.push("m.media_type <> 'text' AND m.file_name LIKE ? ESCAPE '!'");
+		values.push('%' + options.fileQuery.replace(/[!%_]/g, ch => '!' + ch) + '%');
+	}
 	const keyword = options.query?.trim();
 	if (keyword) {
 		conditions.push("m.media_type = 'text'", "m.content LIKE ? ESCAPE '!'");
@@ -89,9 +127,12 @@ export const searchRoomMessages = async (
 		options
 	});
 	const messages = rows.slice(0, limit);
-	return { messages, hasMore: rows.length > limit,
+	return {
+		messages,
+		hasMore: rows.length > limit,
 		nextBeforeId: options.afterId ? undefined : messages.at(-1)?.id,
-		nextAfterId: options.afterId ? messages.at(-1)?.id : undefined };
+		nextAfterId: options.afterId ? messages.at(-1)?.id : undefined
+	};
 };
 export const contextRoomMessages = async (
 	userId: UserId,

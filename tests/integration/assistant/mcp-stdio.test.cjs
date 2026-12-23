@@ -86,6 +86,9 @@ child.on('exit', code => {
 (async () => {
 	try {
 		console.log(`[mcp-test] User id: ${userId}`);
+		serverRequire('ts-node/register/transpile-only');
+		const {initDatabase,closeDatabase}=require('../../../server/src/infrastructure/database');
+		try {await initDatabase();}finally{await closeDatabase();}
 		const init = await send(1, 'initialize', {
 			protocolVersion: '2025-11-25',
 			capabilities: {},
@@ -100,29 +103,21 @@ child.on('exit', code => {
 		const list = await send(2, 'tools/list', {});
 		const tools = list.tools || [];
 		console.log(`[mcp-test] Tools: ${tools.map(item => item.name).join(', ')}`);
-		if (!tools.some(item => item.name === 'suggest_replies')) {
-			throw new Error('suggest_replies tool is missing.');
-		}
+		assert.deepEqual(tools.map(t=>t.name).sort(), ['find_conversations','get_conversation_info','get_message_context','read_attachment','search_memory','search_messages','search_tasks']);
 		if (tools.some(item => item.name === 'save_memory' || item.name === 'forget_memory')) {
 			throw new Error('Unconfirmed memory write tool is exposed over stdio.');
 		}
 
-		const call = await send(3, 'tools/call', {
-			name: 'suggest_replies',
-			arguments: {
-				text: '请帮我给同事一个礼貌回复：我会今天确认接口文档。',
-				count: 2
-			}
-		});
-		assert.notEqual(call.isError, true);
-		assert.equal(call.structuredContent.suggestions.length, 2);
+		const call = await send(3, 'tools/call', { name:'search_tasks',arguments:{limit:2} });
+		assert.notEqual(call.isError,true);
+		assert.ok(Array.isArray(call.structuredContent.tasks));
 		const search = tools.find(item => item.name === 'search_messages');
 		assert.equal(search.inputSchema.properties.query.minLength, 1);
 		assert.ok(search.outputSchema);
-		const invalid = await send(4, 'tools/call', { name: 'suggest_replies', arguments: { text: 'test', count: 1.5 } });
+		const invalid = await send(4, 'tools/call', { name: 'search_tasks', arguments: { limit: 1.5 } });
 		assert.equal(invalid.isError, true);
 		console.log('[mcp-test] Tool call result:');
-		console.log(JSON.stringify(call.structuredContent || call.content, null, 2));
+		console.log('validated task output');
 		child.kill('SIGTERM');
 	} catch (err) {
 		child.kill('SIGTERM');

@@ -47,6 +47,7 @@ export interface IMessageListItem {
 }
 // 给聊天输入工具组件传递的参数类型
 export interface IChatToolProps {
+	callSlot?: HTMLDivElement | null;
 	// 当前选中的对话信息
 	curChatInfo: IMessageListItem;
 	// 发送消息的回调函数
