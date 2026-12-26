@@ -1,21 +1,25 @@
 // Run with writers stopped. Requires an empty, separate PostgreSQL database.
-const fs = require('node:fs');
-const path = require('node:path');
-const { Client } = require('pg');
-const mysql = require('mysql2/promise');
-function loadConfigs(source, target) {
+import fs from 'node:fs';
+import path from 'node:path';
+import { Client } from 'pg';
+import mysql from 'mysql2/promise';
+import { parse, type DotenvParseOutput } from 'dotenv';
+import type { RowDataPacket } from 'mysql2';
+interface TableInfo extends RowDataPacket { TABLE_NAME: string; AUTO_INCREMENT: string | number | null }
+interface ColumnInfo extends RowDataPacket { Field: string; Type: string }
+export function loadConfigs(source: string, target: string) {
 	const directory = fs.realpathSync(process.env.POMELO_IMPORT_DIR || path.resolve(__dirname, '..'));
-	const files = new Map();
+	const files = new Map<string, string>();
 	for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
 		if (entry.isFile() && /^[\w-][\w.-]*\.env$/i.test(entry.name))
 			files.set(entry.name, path.join(directory, entry.name));
 	}
 	if (!files.has(source) || !files.has(target) || source === target)
 		throw new Error('Specify two distinct .env filenames in the import directory');
-	const read = name => require('dotenv').parse(fs.readFileSync(files.get(name)));
+	const read = (name: string) => parse(fs.readFileSync(files.get(name)!));
 	return [read(source), read(target)];
 }
-const settings = e => ({
+const settings = (e: DotenvParseOutput) => ({
 	host: e.DB_HOST,
 	port: Number(e.DB_PORT),
 	user: e.DB_USER,
@@ -43,19 +47,19 @@ async function run() {
 		);
 		await src.query("SET time_zone = '+08:00'");
 		await src.query('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
-		const [list] = await src.query(
+		const [list] = await src.query<TableInfo[]>(
 			'SELECT TABLE_NAME, AUTO_INCREMENT FROM information_schema.tables WHERE table_schema=database()'
 		);
 		if (list.some(t => !tables.includes(t.TABLE_NAME))) throw Error('Unmapped source tables');
 		for (const table of tables) {
 			const ident = '"' + table + '"';
-			const [columns] = await src.query('SHOW COLUMNS FROM ??', [table]);
+			const [columns] = await src.query<ColumnInfo[]>('SHOW COLUMNS FROM ??', [table]);
 			const names = columns.map(c => c.Field);
 			if (names.some(n => !/^\w+$/.test(n))) throw Error('Invalid source column');
 			const fields = names.map(n => '"' + n + '"').join(',');
 			let count = 0;
 			for (;;) {
-				const [rows] = await src.query(
+				const [rows] = await src.query<RowDataPacket[]>(
 					'SELECT * FROM ?? ORDER BY ' +
 						(names.includes('id')
 							? 'id'
@@ -64,14 +68,14 @@ async function run() {
 					[table, count]
 				);
 				if (!rows.length) break;
-				const values = [];
+				const values: unknown[] = [];
 				const groups = rows.map(
 					row =>
 						'(' +
 						columns
 							.map(c => {
 								let value = row[c.Field];
-								if (value != null && c.Type === 'json') value = JSON.stringify(value);
+								if (value !== null && value !== undefined && c.Type === 'json') value = JSON.stringify(value);
 								return '$' + values.push(value);
 							})
 							.join(',') +
@@ -97,7 +101,6 @@ async function run() {
 		await dest.end();
 	}
 }
-module.exports = { loadConfigs };
 if (require.main === module) run().catch(e => {
 	console.error(e.code, e.message);
 	process.exitCode = 1;

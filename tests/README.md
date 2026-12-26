@@ -4,7 +4,7 @@
 
 | 命令 | 范围 | 外部依赖 |
 | --- | --- | --- |
-| `pnpm test:unit` | `tests/unit/**/*.test.{js,cjs,mjs}`，禁止网络连接 | 无 |
+| `pnpm test:unit` | `tests/unit/**/*.test.{js,cjs,mjs,ts}`，禁止网络连接 | 无 |
 | `pnpm test:integration` | `tests/integration`，HTTP、WebSocket、事务、故障恢复 | PostgreSQL、Redis |
 | `pnpm test:e2e` | `tests/e2e/**/*.e2e.spec.ts`，浏览器关键流程 | PostgreSQL、Redis、Chromium |
 | `pnpm test:checks` | lint、前后端类型、Prisma schema、`tests/checks` 静态约束 | 无运行中服务 |

@@ -6,7 +6,7 @@ electronDist: node_modules/electron/dist
 directories:
   output: ../release
 files:
-  - '*.cjs'
+  - 'dist/*.js'
   - renderer/**/*
   - package.json
 win:

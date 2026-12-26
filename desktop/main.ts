@@ -1,13 +1,15 @@
-const { app, BrowserWindow, ipcMain, screen, protocol, session, net, safeStorage } = require('electron');
-const path = require('node:path');
-const { randomUUID } = require('node:crypto');
-const { PANEL_SIZE, TAB_SIZE, GAP, dockBounds } = require('./geometry.cjs');
-const { validAuth, validChat, trustedFrame } = require('./protocol.cjs');
-const { APP_ORIGIN, sameOrigin, registerAppProtocol } = require('./app-protocol.cjs');
-const { createSettings, serverKey } = require('./settings.cjs');
+import { app, BrowserWindow, ipcMain, screen, protocol, session, net, safeStorage } from 'electron';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { PANEL_SIZE, TAB_SIZE, GAP, dockBounds } from './geometry';
+import { validAuth, validChat, trustedFrame } from './protocol';
+import { APP_ORIGIN, sameOrigin, registerAppProtocol } from './app-protocol';
+import { createSettings, serverKey } from './settings';
 
+import type { DesktopSnapshot } from '@pomelo/contracts/desktop';
+type SenderEvent = Electron.IpcMainEvent | Electron.IpcMainInvokeEvent;
 const development = !app.isPackaged && Boolean(process.env.POMELO_DESKTOP_URL);
-const devUrl = new URL(development ? process.env.POMELO_DESKTOP_URL : 'http://127.0.0.1:5173');
+const devUrl = new URL(development ? process.env.POMELO_DESKTOP_URL! : 'http://127.0.0.1:5173');
 if (devUrl.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(devUrl.hostname)) {
   throw new Error('Desktop development URL must be a loopback HTTP address');
 }
@@ -19,10 +21,10 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'pomelo', privileges: {
 // A separate profile is used by automated packaged-app tests.
 if (!app.isPackaged && process.env.POMELO_DESKTOP_USER_DATA) app.setPath('userData', path.resolve(process.env.POMELO_DESKTOP_USER_DATA));
 if (app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', path.resolve(app.commandLine.getSwitchValue('user-data-dir')));
-let settings, rememberLogin = false, switching = false;
-let mainWindow, assistantWindow;
-let snapshot = { revision: 0, auth: null, chat: null };
-let expanded = false, resizeTicket = 0, syncing = false, restoreBounds = null;
+let settings: ReturnType<typeof createSettings>, rememberLogin = false, switching = false;
+let mainWindow: BrowserWindow, assistantWindow: BrowserWindow;
+let snapshot: DesktopSnapshot = { revision: 0, auth: null, chat: null };
+let expanded = false, resizeTicket = 0, syncing = false, restoreBounds: Electron.Rectangle | null = null;
 const originCorner = 'left top';
 let assistantReady = false;
 
@@ -30,11 +32,11 @@ ipcMain.on('desktop:runtime', (event) => {
   requireEither(event);
   event.returnValue = { serverURL: settings.serverURL, packaged: !development };
 });
-ipcMain.handle('desktop:remember', (event, auth) => {
+ipcMain.handle('desktop:remember', (event, auth: unknown) => {
   requireRole(event, 'main');
   if (auth === null) { settings.forget(); rememberLogin = false; }
   else {
-    if (!validAuth(auth) || auth.token !== snapshot.auth?.token || auth.user.id !== snapshot.auth?.user.id)
+    if (!validAuth(auth) || !auth || auth.token !== snapshot.auth?.token || auth.user.id !== snapshot.auth?.user.id)
       throw new Error('Login changed; retry after login');
     settings.remember(auth); rememberLogin = true;
   }
@@ -67,12 +69,12 @@ function broadcast() {
   }
 }
 
-function requireRole(event, role) {
+function requireRole(event: SenderEvent, role: 'assistant' | 'main') {
   if (!trustedFrame(event, role === 'main' ? mainWindow : assistantWindow, origin, role)) {
     throw new Error('Untrusted desktop IPC sender');
   }
 }
-function requireEither(event) {
+function requireEither(event: SenderEvent) {
   if (!trustedFrame(event, mainWindow, origin, 'main') &&
     !trustedFrame(event, assistantWindow, origin, 'assistant')) throw new Error('Untrusted desktop IPC sender');
 }
@@ -85,9 +87,9 @@ function syncDock() {
     const bounds = restoreBounds ? { ...area, width: area.width - GAP - (expanded ? PANEL_SIZE.width : TAB_SIZE.width) } : mainWindow.getBounds();
     const next = dockBounds(bounds, area, expanded);
     mainWindow.setMinimumSize(Math.min(640, next.main.width), Math.min(480, next.main.height));
-    for (const [window, bounds] of [[mainWindow, next.main], [assistantWindow, next.assistant]]) {
+    for (const [window, bounds] of [[mainWindow, next.main], [assistantWindow, next.assistant]] as const) {
       const previous = window.getBounds();
-      if (['x', 'y', 'width', 'height'].some(key => previous[key] !== bounds[key])) window.setBounds(bounds);
+      if ((['x', 'y', 'width', 'height'] as const).some(key => previous[key] !== bounds[key])) window.setBounds(bounds);
     }
   } finally { syncing = false; }
 }
@@ -119,7 +121,7 @@ ipcMain.handle('desktop:download', (event, storagePath, fileName) => {
     downloadURL.searchParams.set('download', randomUUID());
     const url = downloadURL.href;
     const downloads = event.sender.session;
-    const nameDownload = (_event, item, contents) => {
+    const nameDownload = (_event: Electron.Event, item: Electron.DownloadItem, contents: Electron.WebContents) => {
       if (contents !== event.sender || item.getURL() !== url) return;
       clearTimeout(expiry);
       downloads.off('will-download', nameDownload);
@@ -133,7 +135,7 @@ ipcMain.handle('desktop:download', (event, storagePath, fileName) => {
     headers: { Authorization: `Bearer ${snapshot.auth.token}` }
   });
 });
-ipcMain.handle('desktop:auth', (event, auth) => {
+ipcMain.handle('desktop:auth', (event, auth: unknown) => {
   requireRole(event, 'main');
   if (!validAuth(auth)) throw new Error('Invalid auth snapshot');
   const changed = snapshot.auth?.token !== auth?.token || snapshot.auth?.user.id !== auth?.user.id;
@@ -202,9 +204,9 @@ function resetAssistant() {
   syncDock();
 }
 
-function secureWindow(window, assistant) {
+function secureWindow(window: BrowserWindow, assistant: boolean) {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  const allowed = url => {
+  const allowed = (url: string) => {
     try {
       const target = new URL(url);
       return sameOrigin(target.href, origin) && (assistant ? target.pathname === '/desktop-assistant' : target.pathname !== '/desktop-assistant');
@@ -225,12 +227,12 @@ async function createWindows() {
   ses.setPermissionRequestHandler((contents, permission, callback) => {
     callback(sameOrigin(contents.getURL(), origin) && ['media', 'notifications'].includes(permission));
   });
-  const webPreferences = { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, ...(partition ? { partition } : {}) };
+  const webPreferences = { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, ...(partition ? { partition } : {}) };
   const area = screen.getPrimaryDisplay().workArea;
   const width = Math.min(1100, area.width - PANEL_SIZE.width - GAP);
   mainWindow = new BrowserWindow({ x: area.x + Math.max(0, Math.round((area.width - width - PANEL_SIZE.width - GAP) / 2)),
     y: area.y + Math.max(0, Math.round((area.height - 800) / 2)), width, height: Math.min(800, area.height),
-    minWidth: Math.min(640, width), minHeight: Math.min(480, area.height), frame: false, transparent: true, backgroundColor: '#00000000', roundedCorners: true, maximizable: false, title: 'Pomelo Chat', icon: path.join(__dirname, development ? '../client/public/yuzu-chat.png' : 'renderer/yuzu-chat.png'), show: false, webPreferences });
+    minWidth: Math.min(640, width), minHeight: Math.min(480, area.height), frame: false, transparent: true, backgroundColor: '#00000000', roundedCorners: true, maximizable: false, title: 'Pomelo Chat', icon: path.join(app.getAppPath(), development ? '../client/public/yuzu-chat.png' : 'renderer/yuzu-chat.png'), show: false, webPreferences });
   assistantWindow = new BrowserWindow({
     ...dockBounds(mainWindow.getBounds(), area, false).assistant, parent: mainWindow,
     frame: false, transparent: true, backgroundColor: '#00000000',

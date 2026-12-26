@@ -80,11 +80,17 @@ const main = async (input = process.argv.slice(2)) => {
   try {
     for (const layer of layers) {
       if (abort.signal.aborted) break;
+      if (layer.startsWith('desktop')) {
+        await isolated('desktop-compile', layer, false, environment =>
+          pnpm(['--filter', 'pomelo-chat-desktop', 'compile'], environment, 'desktop-compile'));
+        if (report.suites.at(-1).status !== 'passed') break;
+      }
       if (['build', 'checks'].includes(layer)) {
         await isolated(layer, layer, false, async environment => {
           if (layer === 'build') { const result = await pnpm(['run', 'build'], environment, 'build'); builtServer = result.status === 'passed'; return; }
           await pnpm(['run', 'lint'], environment, 'lint');
           await pnpm(['--filter', 'pomelo-chat-server', 'exec', 'tsc', '--noEmit'], environment, 'server-types');
+          await pnpm(['--filter', 'pomelo-chat-server', 'exec', 'tsc', '-p', 'tsconfig.tools.json'], environment, 'database-types');
           await pnpm(['--filter', 'pomelo-chat-client', 'exec', 'tsc', '--noEmit'], environment, 'client-types');
           await pnpm(['--filter', 'pomelo-chat-server', 'prisma:validate'], environment, 'prisma-schema');
           for (const file of select('checks', options)) await execute(file, layer, process.execPath, [path.join(repoRoot, file)], environment);
@@ -143,7 +149,7 @@ const main = async (input = process.argv.slice(2)) => {
         });
       } else if (['desktop-smoke', 'desktop-production'].includes(layer)) {
         await isolated(layer, layer, layer === 'desktop-production', environment => execute(layer, layer, process.execPath,
-          [path.join(repoRoot, `desktop/scripts/${layer === 'desktop-smoke' ? 'smoke' : 'production-smoke'}.cjs`)], environment));
+          [path.join(repoRoot, `desktop/dist/scripts/${layer === 'desktop-smoke' ? 'smoke' : 'production-smoke'}.js`)], environment));
       } else {
         const files = select(layer, options);
         if (!files.length) { if (options.tag) continue; throw new Error('No tests matched ' + layer); }
@@ -159,7 +165,10 @@ const main = async (input = process.argv.slice(2)) => {
               builtServer = result.status === 'passed';
               if (!builtServer) throw new Error('Compiled server smoke requires a successful build');
             }
-            const args = ['--require', bootstrap, '--test', '--test-concurrency=1', '--test-reporter=tap', ...(options.coverage ? ['--experimental-test-coverage'] : []), ...batch.map(file => path.join(repoRoot, file))];
+            const tsHook = layer !== 'desktop' && batch.some(file => file.endsWith('.ts'))
+              ? ['--require', serverRequire.resolve('ts-node/register/transpile-only')] : [];
+            const args = ['--require', bootstrap, ...tsHook, '--test', '--test-concurrency=1', '--test-reporter=tap', ...(options.coverage ? ['--experimental-test-coverage'] : []), ...batch.map(file => path.join(repoRoot, layer === 'desktop'
+              ? file.replace('desktop/tests/', 'desktop/dist/tests/').replace(/\.ts$/, '.js') : file))];
             await execute(batch.length === 1 ? batch[0] : layer, layer, process.execPath, args, environment, layer === 'integration' ? serverRoot : repoRoot);
           });
         }

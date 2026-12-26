@@ -19,7 +19,7 @@
 
 将文件放在专用目录，通过环境变量 `POMELO_IMPORT_DIR` 指定该目录（默认使用 server 目录）。从 server 目录执行以下命令。参数只接受目录内两个不同的普通文件名，须以 .env 结尾，不接受路径或符号链接。请勿提交凭据文件。
 
-    node scripts/import-mysql.cjs mysql.env postgres.env
+    pnpm db:import mysql.env postgres.env
 
 导入器以东八区解析源时间，在 MySQL 一致性快照中按主键分页，保留主键和自增位置，核对各表行数后提交 PostgreSQL 事务。检查两边数据后再切换 server/.env 并重启服务。原 MySQL 不会自动跟随 PostgreSQL 写入。回滚前需暂停写入并同步切换后产生的数据，同时使用旧版服务端和原 MySQL 配置。
 

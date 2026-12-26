@@ -3,7 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { loadConfigs } = require('../../../server/scripts/import-mysql.cjs');
+const { serverRequire } = require('../../helpers/paths.cjs');
+serverRequire('ts-node/register/transpile-only');
+const { loadConfigs } = serverRequire('./scripts/import-mysql.ts');
 
 test('MySQL import accepts only distinct regular env files in the configured directory', t => {
   const root = fs.mkdtempSync(path.join(process.env.TEST_TMPDIR || os.tmpdir(), 'import-config-'));

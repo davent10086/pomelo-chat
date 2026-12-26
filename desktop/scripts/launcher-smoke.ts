@@ -1,14 +1,14 @@
-const { spawn, execFile } = require('node:child_process');
-const { promisify } = require('node:util');
-const path = require('node:path');
-const assert = require('node:assert/strict');
+import { spawn, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import path from 'node:path';
+import assert from 'node:assert/strict';
 const exec = promisify(execFile);
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-module.exports = async function launcherSmoke(profile) {
+export = async function launcherSmoke(profile: string) {
   if (process.platform !== 'win32') return;
-  const runner = spawn(process.execPath, [path.join(__dirname, 'dev.cjs')], {
-    cwd: path.resolve(__dirname, '../..'), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+  const runner = spawn(process.execPath, [path.join(__dirname, 'dev.js')], {
+    cwd: path.resolve(__dirname, '../../..'), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, POMELO_DESKTOP_PORT: '5189', POMELO_SERVER_URL: 'http://127.0.0.1:9', POMELO_DESKTOP_USER_DATA: profile }
   });
   let output = '';

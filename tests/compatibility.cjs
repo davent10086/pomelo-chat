@@ -77,13 +77,13 @@ module.exports = {
   },
   "server/scripts/test-db-migrations.js": {
     "layer": "integration",
-    "filter": "migrations.test.cjs",
-    "canonical": "tests/integration/database/migrations.test.cjs"
+    "filter": "migrations.test.ts",
+    "canonical": "tests/integration/database/migrations.test.ts"
   },
   "server/scripts/test-prisma.js": {
     "layer": "integration",
-    "filter": "prisma.test.cjs",
-    "canonical": "tests/integration/database/prisma.test.cjs"
+    "filter": "prisma.test.ts",
+    "canonical": "tests/integration/database/prisma.test.ts"
   },
   "server/scripts/test-production-smoke.js": {
     "layer": "integration",

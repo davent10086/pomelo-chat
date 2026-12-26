@@ -1,8 +1,9 @@
-const fs = require('node:fs');
-const path = require('node:path');
-const { createHash } = require('node:crypto');
+import fs from 'node:fs';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
 
-function normalizeServer(value) {
+import type { DesktopAuth } from '@pomelo/contracts/desktop';
+function normalizeServer(value: unknown) {
   if (typeof value !== 'string' || value.length > 2048) throw new Error('请输入有效的服务器地址');
   let url;
   try { url = new URL(value.trim()); } catch { throw new Error('服务器地址需以 https:// 开头'); }
@@ -13,30 +14,30 @@ function normalizeServer(value) {
   }
   return url.origin;
 }
-const serverKey = value => createHash('sha256').update(value).digest('hex');
-function readJSON(file) {
+const serverKey = (value: string) => createHash('sha256').update(value).digest('hex');
+function readJSON(file: string) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
 }
-function writeJSON(file, value) {
+function writeJSON(file: string, value: unknown) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const temp = `${file}.tmp`;
   fs.writeFileSync(temp, JSON.stringify(value), { mode: 0o600 });
   fs.renameSync(temp, file);
 }
-function createSettings(directory, safeStorage, validAuth) {
+function createSettings(directory: string, safeStorage: Pick<Electron.SafeStorage, 'encryptString' | 'decryptString' | 'isEncryptionAvailable'>, validAuth: typeof import('./protocol').validAuth) {
   const configFile = path.join(directory, 'desktop-config.json');
   let serverURL = '';
   try { serverURL = normalizeServer(readJSON(configFile)?.serverURL); } catch { /* First launch. */ }
   const credentialsFile = () => path.join(directory, `session-${serverKey(serverURL)}.json`);
   return {
     get serverURL() { return serverURL; },
-    setServer(value) {
+    setServer(value: unknown) {
       const normalized = normalizeServer(value);
       writeJSON(configFile, { version: 1, serverURL: normalized });
       serverURL = normalized;
       return normalized;
     },
-    restore() {
+    restore(): DesktopAuth | null {
       if (!serverURL || !safeStorage.isEncryptionAvailable()) return null;
       try {
         const saved = readJSON(credentialsFile());
@@ -45,7 +46,7 @@ function createSettings(directory, safeStorage, validAuth) {
         return auth && validAuth(auth) ? auth : null;
       } catch { return null; }
     },
-    remember(auth) {
+    remember(auth: DesktopAuth) {
       if (!serverURL || !auth || !validAuth(auth)) throw new Error('无效的登录信息');
       if (!safeStorage.isEncryptionAvailable()) throw new Error('系统加密存储不可用，请取消“记住登录”后重试');
       writeJSON(credentialsFile(), {
@@ -56,4 +57,4 @@ function createSettings(directory, safeStorage, validAuth) {
     forget() { if (serverURL) fs.rmSync(credentialsFile(), { force: true }); }
   };
 }
-module.exports = { normalizeServer, serverKey, createSettings };
+export { normalizeServer, serverKey, createSettings };

@@ -1,15 +1,15 @@
-const path = require('node:path');
-const fs = require('node:fs');
-const { pathToFileURL } = require('node:url');
+import path from 'node:path';
+import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
 const APP_ORIGIN = 'pomelo://app';
 const routes = new Set(['/', '/index.html', '/login', '/register', '/chat', '/address-book', '/files', '/desktop-assistant']);
-function sameOrigin(value, expected) {
+function sameOrigin(value: string, expected: string) {
   try {
     const a = new URL(value), b = new URL(expected);
     return a.protocol === b.protocol && a.host === b.host && !a.username && !a.password;
   } catch { return false; }
 }
-function resolveResource(root, value) {
+function resolveResource(root: string, value: string) {
   const url = new URL(value);
   if (!sameOrigin(value, APP_ORIGIN)) return null;
   let pathname;
@@ -20,7 +20,7 @@ function resolveResource(root, value) {
   if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return null;
   return target;
 }
-async function registerAppProtocol(ses, root, net, serverURL) {
+async function registerAppProtocol(ses: Electron.Session, root: string, net: Electron.Net, serverURL: string) {
   if (await ses.protocol.isProtocolHandled('pomelo')) return;
   const server = serverURL || 'https://localhost';
   const ws = server.replace(/^http/, 'ws');
@@ -36,4 +36,4 @@ async function registerAppProtocol(ses, root, net, serverURL) {
     return new Response(request.method === 'HEAD' ? null : result.body, { status: result.status, headers });
   });
 }
-module.exports = { APP_ORIGIN, sameOrigin, resolveResource, registerAppProtocol };
+export { APP_ORIGIN, sameOrigin, resolveResource, registerAppProtocol };

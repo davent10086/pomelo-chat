@@ -1,10 +1,8 @@
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { serverRequire } = require('../../helpers/paths.cjs');
+import test from 'node:test';
+import assert from 'node:assert/strict';
 if (process.env.TEST_LAYER !== 'integration') throw new Error('Integration test runner required');
 require('../../helpers/environment.cjs').assertTestTarget(process.env.DATABASE_URL_TEST);
-serverRequire('ts-node/register/transpile-only');
-const { default: db, initDatabase, closeDatabase } = serverRequire('./src/infrastructure/database');
+import db, { initDatabase, closeDatabase } from '../../../server/src/infrastructure/database';
 
 test('adopt legacy markers, reject checksum drift and roll back earlier steps atomically', async t => {
 	t.after(closeDatabase);

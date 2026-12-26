@@ -1,13 +1,14 @@
 if (!process.env.TEST_TMPDIR || !process.env.TEST_ARTIFACT_DIR) throw new Error('Run desktop checks through the root test entrypoint');
-// Runs the packaged executable against isolated real MySQL/Redis and the real backend.
-const { _electron: electron, expect } = require('@playwright/test');
-const { spawn } = require('node:child_process');
-const { once } = require('node:events');
-const net = require('node:net');
-const fs = require('node:fs');
-const path = require('node:path');
-const assert = require('node:assert/strict');
-const root = path.resolve(__dirname, '../..');
+// Runs the packaged executable against isolated real PostgreSQL/Redis and the real backend.
+import { _electron as electron, expect } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import net from 'node:net';
+import fs from 'node:fs';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+const root = path.resolve(__dirname, '../../..');
 if (!process.env.DATABASE_URL_TEST || !process.env.REDIS_URL_TEST || !process.env.UPLOAD_ROOT)
   throw new Error('Use pnpm test:desktop:production to create isolated service targets');
 const executable = path.join(root, 'release/win-unpacked/Pomelo Chat.exe');
@@ -15,36 +16,38 @@ if (!fs.existsSync(executable)) throw new Error('Build the Windows app first: pn
 const profileRoot = fs.mkdtempSync(path.join(process.env.TEST_TMPDIR, 'desktop-profile-'));
 const artifacts = process.env.TEST_ARTIFACT_DIR;
 fs.mkdirSync(artifacts, { recursive: true });
-const apps = new Set();
-let backend, backendLog = '';
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const apps = new Set<import('@playwright/test').ElectronApplication>();
+let backend: import('node:child_process').ChildProcess | undefined, backendLog = '';
+const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 async function freePort() {
   const socket = net.createServer(); socket.listen(0, '127.0.0.1'); await once(socket, 'listening');
-  const port = socket.address().port; await new Promise(resolve => socket.close(resolve)); return port;
+  const port = (socket.address() as net.AddressInfo).port; await new Promise(resolve => socket.close(resolve)); return port;
 }
-async function launch(profile) {
-  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
-  const app = await electron.launch({ executablePath: executable, args: [`--user-data-dir=${profile}`], env, timeout: 30000 });
+async function launch(profile: string) {
+  const env: NodeJS.ProcessEnv = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await electron.launch({ executablePath: executable, args: [`--user-data-dir=${profile}`], env: env as Record<string, string>, timeout: 30000 });
   apps.add(app);
   await expect.poll(() => app.windows().filter(page => !page.url().includes('/desktop-assistant')).length).toBe(1);
-  const page = app.windows().find(page => !page.url().includes('/desktop-assistant'));
+  const page = app.windows().find(page => !page.url().includes('/desktop-assistant'))!;
   page.setDefaultTimeout(15000);
   await page.waitForLoadState('domcontentloaded');
   return { app, page };
 }
-async function close(app) { apps.delete(app); await app.close(); }
-async function configure(instance, address) {
+type Instance = Awaited<ReturnType<typeof launch>>;
+type Credentials = { username: string; password: string };
+async function close(app: Instance['app']) { apps.delete(app); await app.close(); }
+async function configure(instance: Instance, address: string) {
   await instance.page.getByLabel('服务器地址', { exact: true }).fill(address);
   await instance.page.getByRole('button', { name: '测试连接', exact: true }).click();
   await expect(instance.page.getByText('连接成功，可以保存并连接。')).toBeVisible();
   await instance.page.screenshot({ path: path.join(artifacts, 'server-tested.png') });
   await instance.page.getByRole('button', { name: /保存并连接/ }).click();
   await expect.poll(() => instance.app.windows().some(page => page !== instance.page && page.url().startsWith('pomelo://app') && !page.url().includes('/desktop-assistant'))).toBe(true);
-  instance.page = instance.app.windows().find(page => page !== instance.page && !page.url().includes('/desktop-assistant'));
+  instance.page = instance.app.windows().find(page => page !== instance.page && !page.url().includes('/desktop-assistant'))!;
   instance.page.setDefaultTimeout(15000);
   await expect(instance.page.getByPlaceholder('请输入用户名')).toBeVisible();
 }
-async function login(instance, user) {
+async function login(instance: Instance, user: Credentials) {
   await instance.page.getByPlaceholder('请输入用户名').fill(user.username);
   await instance.page.getByPlaceholder('请输入密码').fill(user.password);
   await instance.page.getByLabel('记住登录', { exact: true }).check();
@@ -59,14 +62,14 @@ async function run() {
       REDIS_KEY_PREFIX: process.env.TEST_REDIS_KEY_PREFIX, JWT_SECRET: 'desktop-isolated-secret',
       CORS_ORIGINS: 'pomelo://app', AI_API_KEY: '', DASHSCOPE_API_KEY: '', DEEPSEEK_API_KEY: '', REQUEST_LOGS: 'false' }
   });
-  for (const stream of [backend.stdout, backend.stderr]) stream.on('data', chunk => { backendLog += chunk.toString(); });
+  for (const stream of [backend.stdout, backend.stderr]) stream?.on('data', chunk => { backendLog += chunk.toString(); });
   for (let i = 0; i < 150; i++) {
     if (backend.exitCode !== null) throw new Error(`Backend exited: ${backendLog}`);
     try { if ((await fetch(`${base}/api/chat/v1/health`)).ok) break; } catch { /* Starting. */ }
     if (i === 149) throw new Error(`Backend startup timed out: ${backendLog}`);
     await pause(200);
   }
-  async function api(endpoint, data, token) {
+  async function api<T = unknown>(endpoint: string, data?: unknown, token?: string): Promise<T> {
     const response = await fetch(`${base}/api/chat/v1/${endpoint}`, {
       method: data === undefined ? 'GET' : 'POST',
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
@@ -74,16 +77,16 @@ async function run() {
     });
     const result = await response.json(); assert.equal(result.code, 200, `${endpoint}: ${JSON.stringify(result)}`); return result.data;
   }
-  const users = [];
+  const users: (Credentials & { token: string; id: number })[] = [];
   for (let i = 1; i <= 2; i++) {
-    const user = { username: `desktop_${Date.now()}_${i}`, password: 'Desktop-pass-123!', phone: `139${String(Date.now()).slice(-7)}${i}` };
+    const user = { username: `desktop_${Date.now()}_${i}`, password: randomUUID(), phone: `139${String(Date.now()).slice(-7)}${i}` };
     await api('auth/register', { ...user, avatar: '' });
-    const registered = await api('auth/login', { username: user.username, password: user.password });
+    const registered = await api<{ token: string; info: { id: number } }>('auth/login', { username: user.username, password: user.password });
     users.push({ ...user, ...registered, id: registered.info.id });
   }
   // Reuse the public contact API, exactly as the web integration tests do.
   await api('friend/add_friend', { id: users[1].id, username: users[1].username }, users[0].token);
-  const chats = await api('message/chat_list', undefined, users[0].token);
+  const chats = await api<{ receiver_id: number; room: string }[]>('message/chat_list', undefined, users[0].token);
   const room = chats.find(chat => Number(chat.receiver_id) === users[1].id)?.room;
   assert(room, 'friend API creates a private conversation');
   const profileA = path.join(profileRoot, 'a'), profileB = path.join(profileRoot, 'b');
@@ -93,7 +96,7 @@ async function run() {
   assert.equal(await a.app.evaluate(({ app }) => app.isPackaged), true);
   assert(a.page.url().startsWith('pomelo://app/'));
   await login(a, users[0]); await login(b, users[1]);
-  const errors = []; a.page.on('pageerror', error => errors.push(error.message));
+  const errors: string[] = []; a.page.on('pageerror', error => errors.push(error.message));
   await a.page.locator(`[id="chatList_${room}"]`).click();
   await b.page.locator(`[id="chatList_${room}"]`).click();
   const content = `安装版消息_${Date.now()}`;
@@ -109,32 +112,38 @@ async function run() {
   await expect(a.page.getByText('松开即可上传并发送文件')).toBeVisible();
   await dropArea.dispatchEvent('drop', { dataTransfer: dropped });
   await dropped.dispose();
-  const merged = await merging; assert(merged.ok()); const filePath = (await merged.json()).data.filePath;
-  const peerToken = await b.page.evaluate(() => JSON.parse(sessionStorage.getItem('pomelo-chat.authToken')));
+  const merged = await merging; assert(merged.ok());
+  const filePath: string = (await merged.json()).data.filePath;
+  assert.match(filePath, /^\/uploads\/[1-9]\d*\/file\/[a-f0-9]{32}\.txt$/);
+  const mediaURL = new URL(base);
+  mediaURL.pathname = filePath;
+  const peerToken = await b.page.evaluate(() => JSON.parse(sessionStorage.getItem('pomelo-chat.authToken')!));
   await expect.poll(async () => {
-    const response = await fetch(`${base}${filePath}`, { headers: { Authorization: `Bearer ${peerToken}` } }); return response.status;
+    const response = await fetch(mediaURL, { redirect: 'error', headers: { Authorization: `Bearer ${peerToken}` } }); return response.status;
   }).toBe(200);
   const download = await b.page.evaluate(async filePath => {
-    const token = JSON.parse(sessionStorage.getItem('pomelo-chat.authToken'));
-    const response = await fetch(`${window.pomeloDesktop.getRuntime().serverURL}${filePath}`, { headers: { Authorization: `Bearer ${token}` } });
+    const token = JSON.parse(sessionStorage.getItem('pomelo-chat.authToken')!);
+    const target = new URL(window.pomeloDesktop.getRuntime().serverURL);
+    target.pathname = filePath;
+    const response = await fetch(target, { redirect: 'error', headers: { Authorization: `Bearer ${token}` } });
     return response.text();
   }, filePath);
   assert.equal(download, bytes.toString());
   const downloadPath = path.join(profileRoot, 'downloaded.txt');
   await b.app.evaluate(({ BrowserWindow }, destination) => {
-    const main = BrowserWindow.getAllWindows().find(window => !window.webContents.getURL().includes('/desktop-assistant'));
+    const main = BrowserWindow.getAllWindows().find(window => !window.webContents.getURL().includes('/desktop-assistant'))!;
     globalThis.__pomeloDownloadName = new Promise(resolve => {
       main.webContents.session.once('will-download', (_event, item) => {
         item.setSavePath(destination);
-        setImmediate(() => resolve(item.getSaveDialogOptions().defaultPath));
+        setImmediate(() => resolve(item.getSaveDialogOptions().defaultPath ?? ''));
       });
     });
   }, downloadPath);
   await b.page.getByRole('button', { name: /^下载文件/ }).click();
   await expect.poll(() => fs.existsSync(downloadPath) ? fs.readFileSync(downloadPath).toString() : '').toBe(bytes.toString());
   assert.equal(path.basename(await b.app.evaluate(async () => await globalThis.__pomeloDownloadName)), 'desktop.txt');
-  const token = await a.page.evaluate(() => JSON.parse(sessionStorage.getItem('pomelo-chat.authToken')));
-  const assistant = a.app.windows().find(page => page.url().includes('/desktop-assistant'));
+  const token = await a.page.evaluate(() => JSON.parse(sessionStorage.getItem('pomelo-chat.authToken')!));
+  const assistant = a.app.windows().find(page => page.url().includes('/desktop-assistant'))!;
   await assistant.route('**/assistant/agent/stream', route => route.fulfill({ contentType: 'text/event-stream', body:
     `event: result\ndata: ${JSON.stringify({ content: '草稿已准备，请选择收件人并核对。', draftMessage: '确认发送的安装版草稿', actions: [], replySuggestions: [] })}\n\n` }));
   await assistant.getByRole('button', { name: '展开 AI 助手' }).click();
@@ -153,8 +162,8 @@ async function run() {
   // Seed the real store with a retained user-confirmed send that has not yet obtained an ACK.
   // Use the same IndexedDB schema as the client, then let the real queue retry after restart.
   await a.page.evaluate(async ({ room, pendingId, receiverId }) => {
-    const user = JSON.parse(sessionStorage.getItem('pomelo-chat.userInfo'));
-    const db = await new Promise((resolve, reject) => {
+    const user = JSON.parse(sessionStorage.getItem('pomelo-chat.userInfo')!);
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open('pomelo-pending-messages', 1);
       request.onupgradeneeded = () => request.result.createObjectStore('messages', { keyPath: 'key' });
       request.onsuccess = () => resolve(request.result); request.onerror = () => reject(new Error(request.error?.message || 'IndexedDB request failed', { cause: request.error }));

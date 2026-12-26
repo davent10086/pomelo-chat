@@ -1,10 +1,14 @@
 # Windows 桌面客户端
 
+## TypeScript 构建
+
+运行 `pnpm -C desktop compile` 检查类型并将主进程、预加载脚本及测试编译到 `desktop/dist`。开发启动、打包和桌面测试会自动编译。安装包仅包含顶层运行脚本和渲染资源。预加载脚本保持独立，以便在 Electron 沙箱内加载。渲染端和主进程共用 `packages/contracts/desktop.d.ts`。
+
 ## 安装与连接
 
 下载或构建 `release/Pomelo-Chat-0.1.0-x64-Setup.exe`，安装后启动 Pomelo Chat。
 首次启动填写服务器根地址，例如 `https://chat.example.com`，点击“测试连接”，再“保存并连接”。
-应用从安装包读取页面，无需 Node.js、pnpm、Vite、MySQL 或 Redis；聊天、文件、AI 等功能需要可访问的服务端。
+应用从安装包读取页面，无需 Node.js、pnpm、Vite、PostgreSQL 或 Redis；聊天、文件、AI 等功能需要可访问的服务端。
 远程服务器要求 HTTPS/WSS，本机调试允许 `http://127.0.0.1:3000`。不填写 `/api/chat/v1` 路径。
 
 登录页可选择“记住登录”。只保存系统加密后的会话凭据，不保存密码；服务端仍会检查有效期与撤销。
@@ -15,7 +19,7 @@
 
 ## 构建安装包
 
-在 Windows、Node.js 20+、pnpm 10 环境运行：
+在 Windows、Node.js 22.13+、pnpm 10 环境运行：
 
 ```powershell
 pnpm install --frozen-lockfile
@@ -33,7 +37,7 @@ pnpm build:desktop
 
 ## 服务端部署
 
-服务端单独部署：MySQL 8+、Redis、Node.js，以及按需部署的 LiveKit 和模型服务。
+服务端单独部署：PostgreSQL、Redis、Node.js，以及按需部署的 LiveKit 和模型服务。
 配置 `server/.env`，运行 `pnpm --filter pomelo-chat-server build`，再在服务端运行
 `pnpm --filter pomelo-chat-server serve`。生产环境用进程管理工具运行，通过反向代理提供 HTTPS 和 WSS。
 代理需要支持 WebSocket Upgrade，AI SSE 禁止代理缓冲，上传请求体上限应匹配服务端分片限制。

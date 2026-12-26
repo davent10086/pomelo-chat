@@ -204,7 +204,7 @@ Canonical test layers live under `tests/unit`, `tests/integration`, and `tests/e
 
 - `tests/e2e/address-book.e2e.spec.ts`: real friend editing/group creation, contact filtering, group details and invitation entry, plus a delayed friend-detail response that must not replace the current selection. Data requests are owned by `useAddressBook`; tree, editor and group details own their presentation.
 - The isolated Playwright backend uses a larger API request budget because all functional fixtures share one IP. This does not change production rate limits or establish capacity evidence.
-- `tests/integration/database/migrations.test.cjs`: concurrent initialization on two pooled connections, then repeated migration; validates the MySQL lock and idempotent execution after splitting schema and migration ownership.
+- `tests/integration/database/migrations.test.ts`: concurrent initialization on two pooled connections, then repeated migration; validates the MySQL lock and idempotent execution after splitting schema and migration ownership.
 - `tests/unit/assistant/agent-stream.test.cjs`: normal streaming retains metadata extraction; read-only streaming performs no extra metadata request and creates no confirmation proposals.
 
 - Reply suggestions share `client/src/hooks/useReplySuggestions.ts`: bounded context, local fallback, debounce, cancellation and stale-result suppression. Keyboard selection inserts the selected reply into the existing draft.

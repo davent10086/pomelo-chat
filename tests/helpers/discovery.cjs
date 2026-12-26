@@ -4,7 +4,7 @@ const { repoRoot } = require('./paths.cjs');
 const roots = { unit: 'tests/unit', integration: 'tests/integration', e2e: 'tests/e2e', checks: 'tests/checks', rtc: 'tests/special/rtc', 'ai-live': 'tests/special/ai-live', performance: 'tests/special/performance', desktop: 'desktop/tests' };
 const discover = (layer, root = repoRoot) => {
   if (!roots[layer]) throw new Error('Unknown test layer: ' + layer);
-  const suffix = ['e2e', 'rtc', 'ai-live'].includes(layer) ? /\.e2e\.spec\.ts$/ : layer === 'checks' ? /\.check\.cjs$/ : /\.test\.(?:js|cjs|mjs)$/;
+  const suffix = ['e2e', 'rtc', 'ai-live'].includes(layer) ? /\.e2e\.spec\.ts$/ : layer === 'checks' ? /\.check\.cjs$/ : /\.test\.(?:js|cjs|mjs|ts)$/;
   const found = [];
   const visit = directory => {
     if (!fs.existsSync(directory)) return;

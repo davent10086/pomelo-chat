@@ -1,5 +1,6 @@
-const { contextBridge, ipcRenderer } = require('electron');
-let runtime;
+const { contextBridge, ipcRenderer } = require('electron') as typeof import('electron');
+type Bridge = import('@pomelo/contracts/desktop').DesktopBridge;
+let runtime: ReturnType<Bridge['getRuntime']>;
 
 contextBridge.exposeInMainWorld('pomeloDesktop', {
   getRuntime: () => (runtime ||= ipcRenderer.sendSync('desktop:runtime')),
@@ -21,8 +22,8 @@ contextBridge.exposeInMainWorld('pomeloDesktop', {
   resizeAssistant: (expanded, ticket, token) => ipcRenderer.invoke('desktop:resize', { expanded, ticket, token }),
   dragAssistant: (dx, dy) => ipcRenderer.send('desktop:drag', { dx, dy }),
   subscribe: callback => {
-    const listener = (_event, snapshot) => callback(snapshot);
+    const listener = (_event: Electron.IpcRendererEvent, snapshot: import('@pomelo/contracts/desktop').DesktopSnapshot) => callback(snapshot);
     ipcRenderer.on('desktop:changed', listener);
     return () => ipcRenderer.removeListener('desktop:changed', listener);
   }
-});
+} satisfies Bridge);

@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "rootDir": "..", "noEmit": true, "moduleDetection": "force" },
+  "include": ["scripts/*.ts", "src/types/**/*.d.ts", "../tests/integration/database/*.ts"]
+}

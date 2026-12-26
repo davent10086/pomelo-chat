@@ -1,19 +1,20 @@
 if (!process.env.TEST_TMPDIR || !process.env.TEST_ARTIFACT_DIR) throw new Error('Run desktop checks through the root test entrypoint');
 // Real Electron windows + isolated HTTP mocks. No database or model credentials needed.
-const { _electron: electron, expect } = require('@playwright/test');
-const { spawn } = require('node:child_process');
-const path = require('node:path');
-const fs = require('node:fs');
-const assert = require('node:assert/strict');
-const root = path.resolve(__dirname, '../..');
+import { _electron as electron, expect } from '@playwright/test';
+import { spawn } from 'node:child_process';
+import path from 'node:path';
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+const root = path.resolve(__dirname, '../../..');
 const url = 'http://127.0.0.1:5188';
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
-const user = id => ({ id, username: `desktop-test-${id}`, name: '原型测试', avatar: '/ai-assistant.svg', phone: '', signature: '', created_at: '' });
-let app, vite;
+const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const user = (id: number) => ({ id, username: `desktop-test-${id}`, name: '原型测试', avatar: '/ai-assistant.svg', phone: '', signature: '', created_at: '' });
+let runningApp: import('@playwright/test').ElectronApplication | undefined;
+let vite: import('node:child_process').ChildProcess;
 fs.mkdirSync(process.env.TEST_TMPDIR, { recursive: true });
 const profile = fs.mkdtempSync(path.join(process.env.TEST_TMPDIR, 'desktop-smoke-'));
 
-async function login(main, id = 1) {
+async function login(main: import('@playwright/test').Page, id = 1) {
   await main.evaluate(({ id, user }) => {
     sessionStorage.setItem('pomelo-chat.authToken', JSON.stringify(`desktop-test-token-${id}`));
     sessionStorage.setItem('pomelo-chat.userInfo', JSON.stringify(user));
@@ -21,48 +22,48 @@ async function login(main, id = 1) {
   }, { id, user: user(id) });
 }
 async function run() {
-  vite = spawn(process.execPath, [require.resolve('../../client/node_modules/vite/bin/vite.js'), 'client', '--host', '127.0.0.1', '--port', '5188', '--strictPort'], {
+  vite = spawn(process.execPath, [require.resolve('../../../client/node_modules/vite/bin/vite.js'), 'client', '--host', '127.0.0.1', '--port', '5188', '--strictPort'], {
     cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, POMELO_DESKTOP_DEV: '1', VITE_API_BASE: `${url}/api/chat/v1`, VITE_WS_BASE: `${url.replace('http', 'ws')}/api/chat/v1`, VITE_SERVER_URL: url }
   });
   let viteOutput = '';
-  vite.stdout.on('data', chunk => { viteOutput += chunk; });
-  vite.stderr.on('data', chunk => { viteOutput += chunk; });
+  vite.stdout?.on('data', chunk => { viteOutput += chunk; });
+  vite.stderr?.on('data', chunk => { viteOutput += chunk; });
   for (let i = 0; i < 150; i++) {
     if (vite.exitCode !== null) throw new Error(`Vite exited: ${viteOutput}`);
     try { if ((await fetch(url)).ok) break; } catch {}
     if (i === 149) throw new Error('Vite readiness timeout');
     await pause(200);
   }
-  const env = { ...process.env, POMELO_DESKTOP_URL: url, POMELO_DESKTOP_USER_DATA: profile };
+  const env: NodeJS.ProcessEnv = { ...process.env, POMELO_DESKTOP_URL: url, POMELO_DESKTOP_USER_DATA: profile };
   delete env.ELECTRON_RUN_AS_NODE;
-  app = await electron.launch({ executablePath: require('electron'), args: [path.resolve(__dirname, '..')], env, timeout: 30000 });
+  const app = runningApp = await electron.launch({ executablePath: require('electron'), args: [path.resolve(__dirname, '../..')], env: env as Record<string, string>, timeout: 30000 });
   await expect.poll(() => app.windows().length).toBe(2);
   const windows = app.windows();
   await Promise.all(windows.map(page => page.waitForLoadState('domcontentloaded')));
-  const assistant = windows.find(page => page.url().includes('/desktop-assistant'));
+  const assistant = windows.find(page => page.url().includes('/desktop-assistant'))!;
   const main = windows.find(page => page !== assistant);
   assert(assistant && main, 'both windows exist');
   assistant.setDefaultTimeout(10000);
-  const errors = [];
+  const errors: string[] = [];
   assistant.on('pageerror', error => errors.push(error.message));
   await expect.poll(() => main.url()).toContain('/login');
   await login(main);
   await expect(assistant.getByRole('button', { name: '展开 AI 助手' })).toBeVisible();
-  await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/desktop-assistant')).isVisible())).toBe(true);
+  await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/desktop-assistant'))!.isVisible())).toBe(true);
   await assistant.bringToFront();
-  const artifacts = process.env.TEST_ARTIFACT_DIR; fs.mkdirSync(artifacts, { recursive: true });
+  const artifacts = process.env.TEST_ARTIFACT_DIR!; fs.mkdirSync(artifacts, { recursive: true });
   await assistant.screenshot({ path: path.join(artifacts, 'assistant-ball.png') });
   await assistant.getByRole('button', { name: '展开 AI 助手' }).click({ force: true });
   await expect(assistant.locator('.assistant-root')).toHaveAttribute('data-phase', 'expanded');
   const checkDock = () => app.evaluate(({ BrowserWindow }) => {
     const windows = BrowserWindow.getAllWindows();
-    const main = windows.find(w => !w.webContents.getURL().includes('/desktop-assistant')).getBounds();
-    const assistant = windows.find(w => w.webContents.getURL().includes('/desktop-assistant')).getBounds();
+    const main = windows.find(w => !w.webContents.getURL().includes('/desktop-assistant'))!.getBounds();
+    const assistant = windows.find(w => w.webContents.getURL().includes('/desktop-assistant'))!.getBounds();
     return { follows: assistant.x === main.x + main.width && assistant.y === main.y, sameHeight: assistant.height === main.height, width: assistant.width };
   });
   assert.deepEqual(await checkDock(), { follows: true, sameHeight: true, width: 360 });
-  await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows().find(w => !w.webContents.getURL().includes('/desktop-assistant'));
+  await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows().find(w => !w.webContents.getURL().includes('/desktop-assistant'))!;
     const b = w.getBounds(); w.setBounds({ ...b, x: b.x + 20, y: b.y + 12, height: b.height - 20 }); });
   await expect.poll(checkDock).toEqual({ follows: true, sameHeight: true, width: 360 });
   await main.evaluate(() => window.pomeloDesktop.windowControl('maximize'));
@@ -70,7 +71,7 @@ async function run() {
   await assistant.getByRole('button', { name: '折叠 AI 助手' }).click();
   await expect(assistant.locator('.assistant-root')).toHaveAttribute('data-phase', 'collapsed');
   assert.equal(await app.evaluate(({ BrowserWindow, screen }) => {
-    const w = BrowserWindow.getAllWindows().find(w => !w.webContents.getURL().includes('/desktop-assistant'));
+    const w = BrowserWindow.getAllWindows().find(w => !w.webContents.getURL().includes('/desktop-assistant'))!;
     return w.getBounds().width === screen.getDisplayMatching(w.getBounds()).workArea.width - 40;
   }), true, 'maximized main reclaims space when assistant folds');
   await assistant.getByRole('button', { name: '展开 AI 助手' }).click();
@@ -92,8 +93,8 @@ async function run() {
     ] })), 100);
   });
   await main.routeWebSocket('**/notification/**', () => {});
-  const resizeMain = (width, height) => app.evaluate(({ BrowserWindow }, size) => {
-    BrowserWindow.getAllWindows().find(w => !w.webContents.getURL().includes('/desktop-assistant')).setSize(...size);
+  const resizeMain = (width: number, height: number) => app.evaluate(({ BrowserWindow }, size) => {
+    BrowserWindow.getAllWindows().find(w => !w.webContents.getURL().includes('/desktop-assistant'))!.setSize(size[0], size[1]);
   }, [width, height]);
   // On a 1024px display the docked assistant leaves only 664px for
   // chat. The welcome pane and separator require the two-column layout.
@@ -120,7 +121,7 @@ async function run() {
   await expect(main.getByLabel('消息输入框')).toHaveValue('切换主题保留会话');
   await main.getByLabel('消息输入框').clear();
   const viewport = await main.evaluate(() => ({ width: innerWidth, height: innerHeight }));
-  await require('./preview.cjs')(artifacts, viewport.width, viewport.height);
+  await require('./preview.js')(artifacts, viewport.width, viewport.height);
   const composer = await main.getByLabel('消息输入框').boundingBox();
   const sendButton = await main.getByRole('button', { name: /^发\s*送$/ }).boundingBox();
   assert(composer && sendButton && composer.y + composer.height <= sendButton.y + 2, 'composer leaves room for bottom toolbar');
@@ -161,11 +162,11 @@ async function run() {
   assert.equal(await assistant.evaluate(async () => {
     try { await window.pomeloDesktop.windowControl('close'); return false; } catch { return true; }
   }), true);
-  const chatA = { room: 'private_1_2', type: 'private', receiverId: 2, name: '同事 A' };
-  const chatB = { room: 'group_7', type: 'group', receiverId: 7, name: '项目讨论群' };
+  const chatA: import('@pomelo/contracts/desktop').DesktopChat = { room: 'private_1_2', type: 'private', receiverId: 2, name: '同事 A' };
+  const chatB: import('@pomelo/contracts/desktop').DesktopChat = { room: 'group_7', type: 'group', receiverId: 7, name: '项目讨论群' };
   await main.evaluate(chat => window.pomeloDesktop.publishChat(chat), chatA);
   await expect(assistant.getByText('当前：同事 A')).toBeVisible();
-  const requests = [];
+  const requests: { input: string; room?: string; context: { availableRoom: string; recentMessagesText: string; memoryEnabled: boolean; currentChatType: string } }[] = [];
   let responseMode = 'success', responseDelay = 0;
   await assistant.route('**/assistant/agent/stream', async route => {
     const body = route.request().postDataJSON(); requests.push(body);
@@ -190,9 +191,9 @@ async function run() {
   await assistant.getByRole('button', { name: '折叠 AI 助手' }).click();
   await expect(assistant.locator('.assistant-root')).toHaveAttribute('data-phase', 'collapsed');
   await expect(assistant.locator('.unread-dot')).toBeVisible();
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => !w.webContents.getURL().includes('/desktop-assistant')).minimize());
-  await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/desktop-assistant')).isVisible())).toBe(false);
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => !w.webContents.getURL().includes('/desktop-assistant')).restore());
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => !w.webContents.getURL().includes('/desktop-assistant'))!.minimize());
+  await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/desktop-assistant'))!.isVisible())).toBe(false);
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => !w.webContents.getURL().includes('/desktop-assistant'))!.restore());
   await assistant.bringToFront();
   await assistant.getByRole('button', { name: '展开 AI 助手' }).click();
   await expect(assistant.locator('.assistant-root')).toHaveAttribute('data-phase', 'expanded');
@@ -234,16 +235,16 @@ async function run() {
   await assistant.getByRole('button', { name: '折叠 AI 助手' }).click();
   await expect(assistant.locator('.assistant-root')).toHaveAttribute('data-phase', 'collapsed');
   assert.equal(await assistant.locator('.assistant-ball').evaluate(element => getComputedStyle(element).animationName), 'none');
-  const beforeDrag = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/desktop-assistant')).getBounds());
+  const beforeDrag = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/desktop-assistant'))!.getBounds());
   await assistant.mouse.move(32, 32); await assistant.mouse.down(); await assistant.mouse.move(20, 20, { steps: 3 }); await assistant.mouse.up();
   await expect(assistant.locator('.assistant-root')).toHaveAttribute('data-phase', 'collapsed');
   await expect.poll(async () => {
-    const after = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/desktop-assistant')).getBounds());
+    const after = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/desktop-assistant'))!.getBounds());
     return after.x !== beforeDrag.x || after.y !== beforeDrag.y;
   }, { message: 'native drag moves the attached window group without opening it' }).toBe(true);
   // Rapid latest-intent reversal from renderer, including a pending native resize.
   await assistant.getByRole('button', { name: '展开 AI 助手' }).click();
-  await assistant.getByRole('button', { name: '折叠 AI 助手' }).evaluate(button => { button.click(); button.click(); });
+  await assistant.getByRole('button', { name: '折叠 AI 助手' }).evaluate(button => { if (!(button instanceof HTMLButtonElement)) throw Error("Expected button"); button.click(); button.click(); });
   await expect(assistant.locator('.assistant-root')).toHaveAttribute('data-phase', 'expanded');
 
   // The independent desktop renderer must expose actual recipient review controls, too.
@@ -279,8 +280,8 @@ async function run() {
   await assistant.getByLabel('向 AI 助手提问').fill('总结和林晓的聊天');
   await assistant.getByLabel('向 AI 助手提问').press('Enter');
   await expect(assistant.getByText(/下午确认桌面布局 〔林晓〕/)).toBeVisible();
-  assert.equal(requests.at(-1).input, '总结和林晓的聊天');
-  assert.equal(requests.at(-1).room, undefined);
+  assert.equal(requests.at(-1)!.input, '总结和林晓的聊天');
+  assert.equal(requests.at(-1)!.room, undefined);
   assert.equal(confirmedMessages, 1);
   await login(main, 2);
   await expect(assistant.locator('.assistant-root')).toHaveAttribute('data-phase', 'collapsed');
@@ -294,19 +295,19 @@ async function run() {
     try { return await main.evaluate(() => sessionStorage.getItem('pomelo-chat.authToken')); }
     catch { return 'navigating'; }
   }).toBe(null);
-  assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/desktop-assistant')).isVisible()), false);
+  assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/desktop-assistant'))!.isVisible()), false);
   await login(main, 3);
   await expect(assistant.getByRole('button', { name: '展开 AI 助手' })).toBeVisible();
   assert.deepEqual(errors, []);
   const exited = new Promise(resolve => app.process().once('exit', resolve));
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => !w.webContents.getURL().includes('/desktop-assistant')).close()).catch(() => {});
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => !w.webContents.getURL().includes('/desktop-assistant'))!.close()).catch(() => {});
   await Promise.race([exited, pause(5000).then(() => { throw new Error('App did not exit with main window'); })]);
-  app = undefined;
+  runningApp = undefined;
   console.log('[desktop-smoke] login, IPC, animation, context isolation, streaming, cancellation, 401 and exit passed');
-  await require('./launcher-smoke.cjs')(profile);
+  await require('./launcher-smoke.js')(profile);
 }
 run().catch(error => { console.error(error); process.exitCode = 1; }).finally(async () => {
-  if (app) await app.close().catch(() => {});
+  if (runningApp) await runningApp.close().catch(() => {});
   if (vite && vite.exitCode === null) {
     const exited = new Promise(resolve => vite.once('exit', resolve));
     vite.kill(); await Promise.race([exited, pause(3000)]);

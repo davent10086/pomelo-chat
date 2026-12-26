@@ -1,11 +1,11 @@
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const { normalizeServer, createSettings } = require('../settings.cjs');
-const { resolveResource, sameOrigin } = require('../app-protocol.cjs');
-const { validAuth, trustedFrame } = require('../protocol.cjs');
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { normalizeServer, createSettings } from '../settings';
+import { resolveResource, sameOrigin } from '../app-protocol';
+import { validAuth, trustedFrame } from '../protocol';
 
 test('server settings accept HTTPS and loopback only, without credentials or URL components', () => {
   assert.equal(normalizeServer(' https://chat.example.com/ '), 'https://chat.example.com');
@@ -31,8 +31,8 @@ test('remembered auth is encrypted, scoped by server, removable and fails closed
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   let available = true;
   const crypto = { isEncryptionAvailable: () => available,
-    encryptString: value => Buffer.from(value).map(byte => byte ^ 0x55),
-    decryptString: value => Buffer.from(value).map(byte => byte ^ 0x55).toString() };
+    encryptString: (value: string) => Buffer.from(Buffer.from(value).map(byte => byte ^ 0x55)),
+    decryptString: (value: Buffer) => Buffer.from(value.map(byte => byte ^ 0x55)).toString() };
   const auth = { token: 'sensitive-token', user: { id: 1, username: 'a', name: 'A', avatar: '', phone: '', signature: '', created_at: '' } };
   const settings = createSettings(directory, crypto, validAuth);
   settings.setServer('https://a.example.com'); settings.remember(auth);
@@ -44,5 +44,6 @@ test('remembered auth is encrypted, scoped by server, removable and fails closed
   available = false; assert.throws(() => settings.remember(auth));
   available = true; settings.remember(auth);
   const file = fs.readdirSync(directory).find(name => name.startsWith('session-'));
+  assert(file);
   fs.writeFileSync(path.join(directory, file), '{}'); assert.equal(settings.restore(), null);
 });

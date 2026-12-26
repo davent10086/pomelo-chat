@@ -2,21 +2,25 @@
   "name": "pomelo-chat-desktop",
   "private": true,
   "version": "0.1.0",
-  "main": "main.cjs",
+  "main": "dist/main.js",
   "description": "Pomelo Chat Windows desktop client",
   "author": "davent lee",
   "license": "ISC",
   "scripts": {
-    "dev": "node scripts/dev.cjs",
-    "test": "node --test tests/*.test.cjs",
-    "test:smoke": "node scripts/smoke.cjs",
-    "build:renderer": "node scripts/build.cjs",
+    "compile": "tsc -p tsconfig.json",
+    "dev": "pnpm compile && node dist/scripts/dev.js",
+    "test": "pnpm compile && node --test dist/tests/*.test.js",
+    "test:smoke": "pnpm compile && node dist/scripts/smoke.js",
+    "build:renderer": "pnpm compile && node dist/scripts/build.js",
     "pack": "pnpm build:renderer && electron-builder --win --dir --publish never",
     "dist": "pnpm build:renderer && electron-builder --win --publish never",
-    "test:production": "node scripts/production-smoke.cjs"
+    "test:production": "pnpm compile && node dist/scripts/production-smoke.js"
   },
   "devDependencies": {
+    "@pomelo/contracts": "workspace:*",
+    "@types/node": "20.19.43",
     "electron": "44.7.0",
-    "electron-builder": "^26.15.3"
+    "electron-builder": "^26.15.3",
+    "typescript": "5.9.3"
   }
 }

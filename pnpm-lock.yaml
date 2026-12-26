@@ -114,12 +114,21 @@ importers:
 
   desktop:
     devDependencies:
+      '@pomelo/contracts':
+        specifier: workspace:*
+        version: link:../packages/contracts
+      '@types/node':
+        specifier: 20.19.43
+        version: 20.19.43
       electron:
         specifier: 44.7.0
         version: 44.7.0
       electron-builder:
         specifier: ^26.15.3
         version: 26.15.3(electron-builder-squirrel-windows@26.15.3)
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
 
   packages/contracts: {}
 

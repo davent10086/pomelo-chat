@@ -1,8 +1,8 @@
-require('dotenv').config({ quiet: true });
-require('ts-node/register/transpile-only');
-const { positiveId } = require('../src/shared/validation');
-const { requeueFailedOutbox } = require('../src/modules/messaging/repository');
-const { closeDatabase } = require('../src/infrastructure/database');
+import { config } from 'dotenv';
+config({ quiet: true });
+import { positiveId } from '../src/shared/validation';
+import { requeueFailedOutbox } from '../src/modules/messaging/repository';
+import { closeDatabase } from '../src/infrastructure/database';
 const id = positiveId(process.argv[2]);
 if (!id) throw new Error('Usage: pnpm outbox:retry <message_id>');
 requeueFailedOutbox(id).then(result => {

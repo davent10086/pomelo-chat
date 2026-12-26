@@ -1,16 +1,16 @@
-const { spawn } = require('node:child_process');
-const path = require('node:path');
-const net = require('node:net');
+import { spawn } from 'node:child_process';
+import path from 'node:path';
+import net from 'node:net';
 
-const root = path.resolve(__dirname, '../..');
+const root = path.resolve(__dirname, '../../..');
 const port = Number(process.env.POMELO_DESKTOP_PORT || 5173);
 const server = process.env.POMELO_SERVER_URL || 'http://127.0.0.1:3000';
 const url = `http://127.0.0.1:${port}`;
-const children = new Set();
+const children = new Set<import('node:child_process').ChildProcess>();
 let stopping = false;
-const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-function start(command, args, env = process.env) {
+function start(command: string, args: string[], env: NodeJS.ProcessEnv = process.env) {
   const child = spawn(command, args, { cwd: root, env, stdio: 'inherit', windowsHide: true });
   children.add(child);
   child.on('error', error => { console.error(error.message); shutdown(1); });
@@ -38,12 +38,12 @@ async function run() {
   const parsedServer = new URL(server);
   if (!['http:', 'https:'].includes(parsedServer.protocol)) throw new Error('Invalid backend URL');
   // Never connect the desktop bridge to an unrelated existing development server.
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     const probe = net.createServer();
     probe.once('error', () => reject(new Error(`Port ${port} is occupied; set POMELO_DESKTOP_PORT to a free port.`)));
-    probe.listen(port, '127.0.0.1', () => probe.close(resolve));
+    probe.listen(port, '127.0.0.1', () => probe.close(() => resolve()));
   });
-  const vite = require.resolve('../../client/node_modules/vite/bin/vite.js');
+  const vite = require.resolve('../../../client/node_modules/vite/bin/vite.js');
   start(process.execPath, [vite, 'client', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {
     ...process.env, POMELO_DESKTOP_DEV: '1',
     VITE_API_BASE: `${parsedServer.origin}/api/chat/v1`,
@@ -54,9 +54,9 @@ async function run() {
     try {
       const response = await fetch(`${url}/desktop-assistant`, { signal: AbortSignal.timeout(500) });
       if (response.ok && (await response.text()).includes('/src/main.tsx')) {
-        const env = { ...process.env, POMELO_DESKTOP_URL: url, POMELO_SERVER_URL: parsedServer.origin };
+        const env: NodeJS.ProcessEnv = { ...process.env, POMELO_DESKTOP_URL: url, POMELO_SERVER_URL: parsedServer.origin };
         delete env.ELECTRON_RUN_AS_NODE;
-        start(require('electron'), [path.resolve(__dirname, '..')], env);
+        start(require('electron'), [path.resolve(__dirname, '../..')], env);
         console.log(`Desktop: ${url} | backend: ${parsedServer.origin}`);
         return;
       }

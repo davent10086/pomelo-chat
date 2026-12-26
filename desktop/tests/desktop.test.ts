@@ -1,17 +1,25 @@
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const ts = require('../../client/node_modules/typescript');
-const { clampBounds, dockBounds } = require('../geometry.cjs');
-const { validAuth, validChat, trustedFrame } = require('../protocol.cjs');
-const compiled = ts.transpileModule(fs.readFileSync(require.resolve('../../client/src/desktop/motion.ts'), 'utf8'), {
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import ts from 'typescript';
+import { clampBounds, dockBounds } from '../geometry';
+import { validAuth, validChat, trustedFrame } from '../protocol';
+const compiled = ts.transpileModule(fs.readFileSync(require.resolve('../../../client/src/desktop/motion.ts'), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
 });
 const mod = { exports: {} };
 new Function('exports', 'module', compiled.outputText)(mod.exports, mod);
-const { AssistantMotion } = mod.exports;
+type Effects = {
+  resize(expanded: boolean, ticket: number): Promise<unknown>;
+  animate(expanded: boolean): { finished: Promise<void>; cancel(): void };
+  phase(phase: string): void;
+  error(error: unknown): void;
+};
+const { AssistantMotion } = mod.exports as { AssistantMotion: new (effects: Effects) => {
+  setExpanded(expanded: boolean): Promise<void>; reset(): void; targetExpanded: boolean;
+} };
 const flush = () => new Promise(resolve => setImmediate(resolve));
-const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
+const deferred = () => { let resolve!: () => void; const promise = new Promise<void>(done => { resolve = done; }); return { promise, resolve }; };
 
 test('dock follows the main window and stays inside negative-origin/small displays', () => {
  const area = { x: -1920, y: -100, width: 1920, height: 1080 };
@@ -47,7 +55,7 @@ test('IPC rejects malformed data, foreign origins, subframes and wrong window ro
 });
 
 test('rapid expand/collapse/expand never lets an old completion shrink the window', async () => {
-  const events = [], animations = [];
+  const events: unknown[][] = [], animations: ReturnType<typeof deferred>[] = [];
   const controller = new AssistantMotion({
     resize: async (expanded, ticket) => { events.push(['resize', expanded, ticket]); },
     phase: phase => events.push(['phase', phase]), error: error => { throw error; },
@@ -59,7 +67,7 @@ test('rapid expand/collapse/expand never lets an old completion shrink the windo
   const first = controller.setExpanded(true); await flush();
   const second = controller.setExpanded(false); await flush();
   const third = controller.setExpanded(true); await flush();
-  animations.at(-1).resolve();
+  animations.at(-1)!.resolve();
   await Promise.all([first, second, third]);
   assert.equal(controller.targetExpanded, true);
   assert.equal(events.some(event => event[0] === 'resize' && event[1] === false), false);
@@ -67,7 +75,7 @@ test('rapid expand/collapse/expand never lets an old completion shrink the windo
 });
 
 test('collapse waits for animation; logout reset cancels pending completion', async () => {
-  const events = [], pending = deferred();
+  const events: (string | boolean)[] = [], pending = deferred();
   const controller = new AssistantMotion({
     resize: async expanded => events.push(expanded), phase: phase => events.push(phase), error: error => { throw error; },
     animate: () => ({ finished: pending.promise, cancel: pending.resolve })
@@ -77,7 +85,7 @@ test('collapse waits for animation; logout reset cancels pending completion', as
   pending.resolve(); await collapse;
   assert.deepEqual(events, ['collapsing', false, 'collapsed']);
   const other = deferred();
-  const resetEvents = [];
+  const resetEvents: (string | boolean)[] = [];
   const reset = new AssistantMotion({
     resize: async expanded => resetEvents.push(expanded), phase: phase => resetEvents.push(phase), error: () => {},
     animate: () => ({ finished: other.promise, cancel: other.resolve })

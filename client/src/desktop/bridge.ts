@@ -1,26 +1,7 @@
-import { clearSessionStorage, tokenStorage, userStorage, type IUserInfo } from '@/utils/storage';
+import { clearSessionStorage, tokenStorage, userStorage } from '@/utils/storage';
 
-export interface DesktopAuth { token: string; user: IUserInfo }
-export interface DesktopChat { room: string; type: 'private' | 'group'; receiverId: number; name: string }
-export interface DesktopSnapshot { revision: number; auth: DesktopAuth | null; chat: DesktopChat | null }
-export interface AssistantBounds { origin: string; width: number; height: number; x: number; y: number }
-export interface DesktopBridge {
-	openAssistant(): Promise<void>;
-	onOpenAssistant(callback: () => void): () => void;
-	focusMain(): Promise<void>;
-	getRuntime(): { serverURL: string; packaged: boolean };
-	setServer(value: string): Promise<void>;
-	rememberAuth(auth: DesktopAuth | null): Promise<void>;
-	downloadFile(storagePath: string, fileName?: string): Promise<void>;
-	windowControl(action: 'minimize' | 'maximize' | 'close'): Promise<boolean>;
-	getSnapshot(): Promise<DesktopSnapshot>;
-	publishAuth(auth: DesktopAuth | null): Promise<void>;
-	invalidateAuth(token: string): Promise<void>;
-	publishChat(chat: DesktopChat | null): Promise<void>;
-	resizeAssistant(expanded: boolean, ticket: number, token: string): Promise<AssistantBounds>;
-	dragAssistant(dx: number, dy: number): void;
-	subscribe(callback: (snapshot: DesktopSnapshot) => void): () => void;
-}
+import type { DesktopBridge } from '@pomelo/contracts/desktop';
+export type { DesktopAuth, DesktopChat, DesktopSnapshot, AssistantBounds, DesktopBridge } from '@pomelo/contracts/desktop';
 declare global { interface Window { pomeloDesktop?: DesktopBridge } }
 
 export const isDesktopAssistant = () => window.location.pathname === '/desktop-assistant';
