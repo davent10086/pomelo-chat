@@ -12,8 +12,8 @@ const labels = new Map(Object.entries({
 	list_my_tasks: '正在查看待办',
 	search_contacts: '正在查找联系人',
 	search_groups: '正在查找群聊',
-	extract_todos: '正在整理待办',
-	suggest_replies: '正在准备回复建议',
+	update_plan: '正在调整计划',
+	prepare_response: '正在整理建议',
 	search_memory: '正在查找已保存的记忆',
 	metadata: '正在整理建议和待确认事项'
 }));

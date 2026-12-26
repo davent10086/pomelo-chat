@@ -46,7 +46,7 @@ export const persistMessage = async (
 	const advance = [msg.room_seq, result.insertId, msg.conversation_id];
 	if (lockedConversation) {
 		const updated = await repository.advanceConversationAndStatistics<{ affectedRows: number }>(advance, query);
-		if (updated.affectedRows !== 2) throw new Error('Conversation or statistics missing');
+		if (updated.affectedRows !== 1) throw new Error('Conversation or statistics missing');
 	} else {
 		await repository.advanceConversation(advance, query);
 		await repository.incrementMessageStatistics([msg.room], query);

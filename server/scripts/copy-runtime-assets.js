@@ -1,5 +1,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const root = path.resolve(__dirname, '..');
-fs.mkdirSync(path.join(root, 'dist/model'), { recursive: true });
-fs.copyFileSync(path.join(root, 'src/model/config.json'), path.join(root, 'dist/model/config.json'));
+fs.cpSync(
+	path.join(root, 'src/infrastructure/database'),
+	path.join(root, 'dist/infrastructure/database'),
+	{ recursive: true, filter: p => !p.endsWith('.ts') }
+);

@@ -5,10 +5,7 @@ tasks keep their existing startup and shutdown behavior. Modules communicate thr
 ordinary function calls; this refactor introduces no additional services or databases.
 
 `infrastructure/database.ts` owns connection configuration, the pool and test-target guards.
-`infrastructure/database/schema.ts` holds table definitions in foreign-key order, while
-`infrastructure/database/migrations.ts` executes schema changes and historical repairs.
-Each initialization owns its connection and holds the existing MySQL migration lock through
-completion; concurrent initialization in one process is serialized without shared connection state.
+PostgreSQL schema and optional vector DDL live under infrastructure/database. Initialization uses a transaction-scoped advisory lock.
 
 ## Ownership
 
@@ -22,7 +19,7 @@ completion; concurrent initialization in one process is serialized without share
 | assistant | Main Agent, tool preprocessing, confirmation actions, tasks, memory and MCP | assistant_action, assistant_task, assistant_memory, mcp_audit_log |
 | realtime | Socket registration, presence leases, session invalidation and frame delivery | Redis presence state |
 
-`infrastructure` owns MySQL/Redis clients, transaction execution and HTTP result serialization.
+`infrastructure` owns PostgreSQL/Redis clients, transaction execution and HTTP result serialization.
 `shared` contains identity/transaction/result contracts and business-independent utilities.
 `read-models` contains cross-module projections, including chat summaries, member activity,
 message author profiles, notification recipients and attachment visibility. Read models may
@@ -56,7 +53,7 @@ sequence advancement, statistics, attachment reference and outbox insertion are 
 
 `SqlQuery` is now backed by Prisma interactive transactions. An infrastructure-owned binding
 maps the executor to its Prisma transaction client so model API calls and retained raw SQL use
-the same connection. Prisma owns business queries; mysql2 remains the schema-migration driver.
+the same connection. Prisma owns business queries; pg runs transactional DDL. mysql2 is used only by legacy tooling and data import.
 Prisma schema generation does not own DDL: the existing locked migration runner remains the
 only schema upgrade authority. See `prisma/README.md` for generation and lifecycle details.
 
@@ -114,7 +111,7 @@ module-internal cross imports, transport dependencies in business code, writes t
 module's tables, SQL execution outside repositories, lower-layer reverse imports and module
 cycles. It runs in CI and `test:all`.
 
-Behavior regressions use actual isolated MySQL/Redis targets and deterministic model stubs.
+Behavior regressions use actual isolated PostgreSQL/Redis targets and deterministic model stubs.
 Use `node server/scripts/run-isolated-tests.js backend`, `system`, `migrations` or `browser`.
 Unit tests also exercise the boundary check itself, transaction rollback, password verification,
 actor isolation, upload access, bounded fanout and socket backpressure.
@@ -135,9 +132,9 @@ check for a sent message and two blue checks after the peer reads it. The real-c
 test covers the transition, sender refresh and reading messages received while offline.
 Group chats retain unread counts and read cursors without a reader list or double checks.
 
-The local runner creates a uniquely named MySQL test database, Redis key prefix and temporary
+The local runner creates a uniquely named PostgreSQL test database, Redis key prefix and temporary
 upload directory, then cleans them after the browser servers exit. Configure `REDIS_URL_TEST`
-for your local Redis (for example `redis://[::1]:6379/15` for an IPv6-only listener). MySQL
+for your local Redis (for example `redis://[::1]:6379/15` for an IPv6-only listener). PostgreSQL
 credentials come from the existing server environment. Production uploads still default to
 `server/uploads`; `UPLOAD_ROOT` changes physical storage without changing attachment URLs.
 

@@ -3,17 +3,17 @@ import { Query, withTransaction } from '../../infrastructure/database-query';
 import type { SqlQuery } from '../../shared/actor';
 export const pruneExpiredActions = (): Promise<unknown> =>
 	Query(
-		"DELETE FROM assistant_action WHERE expires_at < DATE_SUB(NOW(), INTERVAL 30 DAY) AND status <> 'executing' LIMIT 1000"
+		"DELETE FROM assistant_action WHERE ctid IN (SELECT ctid FROM assistant_action WHERE expires_at < NOW() - make_interval(days => (30)::int) AND status <> 'executing' LIMIT 1000)"
 	);
 export const pruneAuditLogs = (): Promise<unknown> =>
-	Query('DELETE FROM mcp_audit_log WHERE created_at < DATE_SUB(NOW(), INTERVAL 90 DAY) LIMIT 1000');
+	Query('DELETE FROM mcp_audit_log WHERE ctid IN (SELECT ctid FROM mcp_audit_log WHERE created_at < NOW() - make_interval(days => (90)::int) LIMIT 1000)');
 export const findOwnedAction = <T = unknown>(
 	bindings: unknown,
 	executor: SqlQuery = Query
 ): Promise<T> => {
 	return executor<T>(
-		`SELECT id, user_id AS userId, type, payload, selection, result, status,
-	 expires_at AS expiresAt, lease_until AS leaseUntil FROM assistant_action WHERE id = ? AND user_id = ?`,
+		`SELECT id, user_id AS "userId", type, payload, selection, result, status,
+	 expires_at AS "expiresAt", lease_until AS "leaseUntil" FROM assistant_action WHERE id = ? AND user_id = ?`,
 		bindings
 	);
 };
@@ -33,7 +33,7 @@ export const insertPendingAction = <T = unknown>(
 	executor: SqlQuery = Query
 ): Promise<T> => {
 	return executor<T>(
-		`INSERT INTO assistant_action (id, user_id, type, payload, expires_at) VALUES (?, ?, ?, ?, FROM_UNIXTIME(?))`,
+		`INSERT INTO assistant_action (id, user_id, type, payload, expires_at) VALUES (?, ?, ?, ?::jsonb, to_timestamp(?))`,
 		bindings
 	);
 };
@@ -43,7 +43,7 @@ export const listOwnedTasks = <T = unknown>(
 	executor: SqlQuery = Query
 ): Promise<T> => {
 	return executor<T>(
-		`SELECT id, title, assignee, due, status, source_room AS sourceRoom, created_at AS createdAt, updated_at AS updatedAt
+		`SELECT id, title, assignee, due, status, source_room AS "sourceRoom", created_at AS "createdAt", updated_at AS "updatedAt"
 		 FROM assistant_task WHERE user_id = ? ORDER BY status ASC, updated_at DESC`,
 		bindings
 	);
@@ -55,7 +55,7 @@ export const insertTaskIdempotently = <T = unknown>(
 ): Promise<T> => {
 	return executor<T>(
 		`INSERT INTO assistant_task (user_id, source_room, confirmation_id, source_index, title, assignee, due)
-			 VALUES (?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)`,
+			 VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (user_id,confirmation_id,source_index) DO UPDATE SET id = assistant_task.id`,
 		bindings
 	);
 };
@@ -75,7 +75,7 @@ export const claimPendingAction = <T = unknown>(
 	executor: SqlQuery = Query
 ): Promise<T> => {
 	return executor<T>(
-		`UPDATE assistant_action SET status = 'executing', selection = ?, lease_until = DATE_ADD(NOW(), INTERVAL 45 SECOND)
+		`UPDATE assistant_action SET status = 'executing', selection = ?::jsonb, lease_until = NOW() + make_interval(secs => 45)
 				 WHERE id = ? AND user_id = ? AND status = 'pending' AND expires_at > NOW()`,
 		bindings
 	);
@@ -86,7 +86,7 @@ export const reclaimExecutingAction = <T = unknown>(
 	executor: SqlQuery = Query
 ): Promise<T> => {
 	return executor<T>(
-		`UPDATE assistant_action SET lease_until = DATE_ADD(NOW(), INTERVAL 45 SECOND)
+		`UPDATE assistant_action SET lease_until = NOW() + make_interval(secs => 45)
 				 WHERE id = ? AND user_id = ? AND status = 'executing' AND (lease_until IS NULL OR lease_until <= NOW())`,
 		bindings
 	);
@@ -97,7 +97,7 @@ export const completeAction = <T = unknown>(
 	executor: SqlQuery = Query
 ): Promise<T> => {
 	return executor<T>(
-		`UPDATE assistant_action SET status = 'completed', result = ?, lease_until = NULL WHERE id = ? AND user_id = ? AND status = 'executing'`,
+		`UPDATE assistant_action SET status = 'completed', result = ?::jsonb, lease_until = NULL WHERE id = ? AND user_id = ? AND status = 'executing'`,
 		bindings
 	);
 };
@@ -149,7 +149,7 @@ export const listFilteredTasks = <T = unknown>(
 ): Promise<T> => {
 	const { conditions } = context;
 	return executor<T>(
-		`SELECT id, title, assignee, due, status, source_room AS sourceRoom
+		`SELECT id, title, assignee, due, status, source_room AS "sourceRoom"
 				 FROM assistant_task WHERE ${conditions.join(' AND ')} ORDER BY id DESC LIMIT ?`,
 		bindings
 	);
@@ -163,7 +163,7 @@ export const searchOwnedMemories = <T = unknown>(
 		`
 				SELECT id, category, content, created_at, updated_at
 				FROM assistant_memory
-				WHERE user_id = ? AND (? = '' OR content LIKE ? OR category LIKE ?)
+				WHERE user_id = ? AND (? = '' OR content ILIKE ? OR category ILIKE ?)
 				ORDER BY updated_at DESC
 				LIMIT ?
 			`,
@@ -176,7 +176,7 @@ export const saveMemoryIdempotently = <T = unknown>(
 	executor: SqlQuery = Query
 ): Promise<T> => {
 	return executor<T>(
-		'INSERT INTO assistant_memory (user_id, category, content, confirmation_id) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)',
+		'INSERT INTO assistant_memory (user_id, category, content, confirmation_id) VALUES (?, ?, ?, ?) ON CONFLICT (user_id,confirmation_id) DO UPDATE SET id = assistant_memory.id',
 		bindings
 	);
 };

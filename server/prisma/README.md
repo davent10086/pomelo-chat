@@ -1,33 +1,30 @@
-# Prisma 数据访问
+# PostgreSQL、Prisma 与千问检索
 
-使用 Prisma 7.10.1、MySQL provider 和官方 `@prisma/adapter-mariadb`。驱动名称不代表数据库改为 MariaDB；现有 MySQL 数据保留。
+后端用 Prisma 7 和 @prisma/adapter-pg 执行业务查询。复杂查询通过参数化 SQL 与 Prisma 模型共享同一事务。pg 负责初始化和升级，脚本位于 src/infrastructure/database。时间写入 timestamptz，Prisma 连接固定 UTC，按日期筛选消息时采用北京时间。
 
-- `schema.prisma` 从独立测试库执行现有完整迁移后反向生成，保留 17 张表的字段、类型、索引及关系。
-- 用户 repository、部分文件查询及房间权限查询使用 Prisma 模型 API。复杂投影、原子 upsert、消息序号锁和 Outbox 抢占仍使用参数化 SQL，经同一 Prisma Client 执行。
-- `SqlQuery` 与 Prisma transaction client 绑定；跨模块操作共享同一事务。事务内不能改用全局客户端，否则会破坏原子性。
-- SQL 兼容层将 `?`、列表、批量 VALUES 和 SET 对象转换为绑定参数，不拼接用户值。保留给自定义 executor 的 SQL 回退用于测试/适配边界，生产 executor 绑定 Prisma。
-- BIGINT 在 API 边界转换为安全整数，超出安全范围时拒绝隐式舍入。保留自增 ID 和重复键/死锁错误契约，只有明确回滚的事务可以重试。
-- 时间字段保留原 mysql2 的进程本地时区解释；绑定的 Date 参数和返回的 Date 均通过兼容层转换。多实例应统一进程时区。全量改为 UTC 或调整旧数据应另做迁移，不能直接改变本次的时间语义。
-- 时间默认值使用 `@default(dbgenerated("CURRENT_TIMESTAMP"))`，由数据库生成，避免 Prisma 注入 UTC 时间改变旧行为。重新 introspect 后需保留此声明，并运行 `test:prisma` 验证；这项声明不修改现有表结构。
-- Prisma 业务连接池上限为 10，连接与获取连接期限为 5 秒，socket 无响应期限为 10 秒；事务等待为 5 秒、执行为 15 秒。这些期限不等于服务器端查询被强制终止。
-- mysql2 连接池仅用于旧迁移器和测试夹具；`closeDatabase()` 同时关闭两个连接池。
+## 新环境
 
-## 命令
+1. 准备 PostgreSQL 18 和 Redis。创建数据库和应用角色，按 server/.env.example 配置 DB_* 或 DATABASE_URL。以下命令从 server 目录运行。
+2. 运行 pnpm prisma:generate 和 pnpm db:migrate。迁移会获取事务级 advisory lock。部署多个进程时，先执行迁移再将 DB_AUTO_MIGRATE 设为 false。
+3. 若要开启向量搜索，在应用数据库中由管理员执行 CREATE EXTENSION IF NOT EXISTS vector。Compose 镜像已包含扩展文件。设置 DASHSCOPE_API_KEY、AI_MODEL=qwen4-max 和 AI_VECTOR_SEARCH=true，重新运行 pnpm db:migrate。
+4. 运行 pnpm db:index，或在生产镜像中执行 node dist/model/index-messages.js。重复运行会跳过已有同模型索引的消息。
 
-在项目根目录运行：
+## 从 MySQL 导入
 
-```powershell
-pnpm --filter pomelo-chat-server prisma:generate
-pnpm --filter pomelo-chat-server prisma:validate
-node server/scripts/run-isolated-tests.js prisma
-```
+停止写入并备份 MySQL。准备两个仅本地可读的环境文件，分别提供 DB_HOST、DB_PORT、DB_USER、DB_PASSWORD、DB_NAME。源数据库应已升级到项目原有的 18 张业务表。目标必须为空。先导入，再执行上面的迁移和索引步骤。
 
-`pnpm install` 会生成客户端；部署构建目录前必须执行完整构建。开发/CI 支持 Node.js 20.19+、22.12+ 或 24+。schema 变更后需要重新生成。
+    node scripts/import-mysql.cjs <mysql.env> <postgres.env>
 
-## 表结构升级只有一个入口
+导入器以东八区解析源时间，在 MySQL 一致性快照中按主键分页，保留主键和自增位置，核对各表行数后提交 PostgreSQL 事务。检查两边数据后再切换 server/.env 并重启服务。原 MySQL 不会自动跟随 PostgreSQL 写入。回滚前需暂停写入并同步切换后产生的数据，同时使用旧版服务端和原 MySQL 配置。
 
-当前 `db:migrate` 是唯一的结构升级入口，继续使用现有 migration lock、版本记录和兼容性数据修复。**不要运行 `prisma migrate dev`、`migrate reset` 或 `db push` 接管现有库。** schema 的作用是描述当前结构并生成查询客户端，尚未建立 Prisma Migrate baseline。
+## 搜索行为
 
-新增字段/索引时，先修改并测试原迁移器，在独立测试库应用后用 `prisma:pull` 更新模型，再 generate。`prisma:pull` 读取 CLI 配置目标的结构；执行前确认目标和环境。模型文件不包含数据库密码，生成目录已被 Git 忽略。
+助手调用 search_messages 并指定 semantic=true 和 query 时使用混合检索。精确子串匹配优先，其余按向量余弦相似度排序。结果仅代表排名靠前的候选，不是完整历史。指定 beforeId 的分页、文件名和普通聊天框搜索使用关键词路径。
 
-配置优先级为测试 URL、`DATABASE_URL`、`DB_*`/旧 config.json、默认值。URL 使用 mysql 协议和基本连接字段；本次不新增 TLS/Unix socket 参数配置。不要将生产连接串写进仓库。
+启用后，百炼 qwen3.7-text-embedding 会接收查询文本和待索引文本，每条最多取前 2000 个 Unicode 码点，每批最多 10 条。保存 1024 维向量。消息写入不等待模型调用，语义查询时每个目标会话最多补齐最新 10 条缺失记录，大批量历史请运行 db:index。撤回、内容修改和删除会使旧向量失效。模型调用失败时回到关键词检索。关闭 AI_VECTOR_SEARCH 可以停止新调用，已有向量保留。
+
+## 验证
+
+在仓库根目录运行 node tests/run.cjs unit 和 node tests/run.cjs integration。集成测试需要具有 CREATEDB 权限的独立测试角色，可用 PG_TEST_ADMIN_URL 指向名称包含 test 的数据库。测试运行器创建并清理独立数据库及 Redis 前缀。
+
+server 目录中的 pnpm test:postgres 和 pnpm test:qwen-search 需要单独设置 DATABASE_URL_TEST，务必指向测试库。后一个测试需要 pgvector 扩展、Redis 和有效的百炼密钥，会用合成文本发起真实请求。

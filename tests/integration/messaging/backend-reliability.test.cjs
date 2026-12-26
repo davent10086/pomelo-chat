@@ -84,7 +84,7 @@ async function main() {
 	const makeUser = async index => {
 		const username = `${prefix}_${index}`;
 		const inserted = await Query(
-			'INSERT INTO user (username, password, phone, name) VALUES (?, ?, ?, ?)',
+			'INSERT INTO \"user\" (username, password, phone, name) VALUES (?, ?, ?, ?)',
 			[username, 'unused', `${prefix}_phone_${index}`, username]
 		);
 		userIds.push(inserted.insertId);
@@ -300,7 +300,7 @@ async function main() {
 
 	const parked = await insertMessage(fast, 'exhausted');
 	const follower = await insertMessage(fast, 'after exhausted');
-	await Query("UPDATE message_outbox SET first_failure_at = DATE_SUB(NOW(), INTERVAL 11 SECOND), claim_token = 'slow' WHERE message_id = ?", [parked]);
+	await Query("UPDATE message_outbox SET first_failure_at = NOW() - make_interval(secs=>11), claim_token = 'slow' WHERE message_id = ?", [parked]);
 	await require('../../../server/src/modules/messaging/repository').retryOutboxClaim([parked, 'slow']);
 	await Query('UPDATE message_outbox SET next_attempt_at = NOW() WHERE message_id = ?', [parked]);
 	const recovered = [];
@@ -331,7 +331,7 @@ async function main() {
 	assert.equal(pending.delivered_at, null);
 	assert.deepEqual(retries, [failedId], 'failed head blocks later messages in its room');
 	await Query(
-		'UPDATE message_outbox SET next_attempt_at = NOW(), claim_token = ?, lease_until = DATE_SUB(NOW(), INTERVAL 1 SECOND) WHERE message_id = ?',
+		'UPDATE message_outbox SET next_attempt_at = NOW(), claim_token = ?, lease_until = NOW() - make_interval(secs=>1) WHERE message_id = ?',
 		[randomUUID(), failedId]
 	);
 	await retryWorker.flush();
@@ -363,7 +363,7 @@ async function main() {
 	try {
 		await eventually(() => typeof renewLease === 'function');
 		await Query(
-			'UPDATE message_outbox SET lease_until = DATE_ADD(NOW(), INTERVAL 5 SECOND) WHERE message_id = ?',
+			'UPDATE message_outbox SET lease_until = NOW() + make_interval(secs=>5) WHERE message_id = ?',
 			[renewalId]
 		);
 		renewLease();
@@ -371,7 +371,7 @@ async function main() {
 			async () =>
 				(
 					await Query(
-						'SELECT TIMESTAMPDIFF(SECOND, NOW(), lease_until) AS remaining FROM message_outbox WHERE message_id = ?',
+						'SELECT EXTRACT(epoch FROM lease_until-NOW())::float8 AS remaining FROM message_outbox WHERE message_id = ?',
 						[renewalId]
 					)
 				)[0].remaining > 50
@@ -398,7 +398,7 @@ async function main() {
 	try {
 		await eventually(() => fenceStarted);
 		await Query(
-			'UPDATE message_outbox SET claim_token = ?, lease_until = DATE_ADD(NOW(), INTERVAL 60 SECOND) WHERE message_id = ?',
+			'UPDATE message_outbox SET claim_token = ?, lease_until = NOW() + make_interval(secs=>60) WHERE message_id = ?',
 			[replacementToken, fencedId]
 		);
 	} finally {
@@ -410,10 +410,10 @@ async function main() {
 	assert.equal(fenced.delivered_at, null, 'stale worker cannot complete a replaced claim');
 	assert.equal(fenced.claim_token, replacementToken);
 	const outboxClaims = require("../../../server/src/modules/messaging/repository");
-	await Query('UPDATE message_outbox SET lease_until = DATE_SUB(NOW(), INTERVAL 1 SECOND) WHERE message_id = ?', [fencedId]);
+	await Query('UPDATE message_outbox SET lease_until = NOW() - make_interval(secs=>1) WHERE message_id = ?', [fencedId]);
 	assert.equal((await outboxClaims.renewOutboxLease([60, fencedId, replacementToken])).affectedRows, 0, 'an expired lease cannot be revived');
 	assert.equal((await outboxClaims.completeOutboxClaim([fencedId, replacementToken])).affectedRows, 0, 'an expired lease cannot complete');
-	await Query('UPDATE message_outbox SET lease_until = DATE_ADD(NOW(), INTERVAL 60 SECOND) WHERE message_id = ?', [fencedId]);
+	await Query('UPDATE message_outbox SET lease_until = NOW() + make_interval(secs=>60) WHERE message_id = ?', [fencedId]);
 
 	const takeoverRoom = await makeGroup('takeover');
 	const takeoverFirst = await insertMessage(takeoverRoom, 'takeover first');
@@ -429,7 +429,7 @@ async function main() {
 	});
 	const oldDrain = oldOwner.flush();
 	await oldStarted;
-	await Query('UPDATE message_outbox SET lease_until = DATE_SUB(NOW(), INTERVAL 1 SECOND) WHERE message_id = ?', [takeoverFirst]);
+	await Query('UPDATE message_outbox SET lease_until = NOW() - make_interval(secs=>1) WHERE message_id = ?', [takeoverFirst]);
 	const newOwner = makeWorker(async id => { effectsAfterTakeover.push(['new', id]); });
 	await newOwner.flush();
 	resumeOld(); await oldDrain;
@@ -446,19 +446,20 @@ async function main() {
 	]);
 	await Query('INSERT INTO message (conversation_id,sender_id,receiver_id,content,room,type,media_type,room_seq) VALUES ?', [bulk]);
 	await Query(`INSERT INTO message_outbox (message_id,conversation_id,delivered_at)
-		SELECT id,conversation_id,IF(room_seq <= 2001,NOW(),NULL) FROM message WHERE conversation_id = ? AND id <> ?`, [conversationId,backlogHead]);
-	await Query('UPDATE message_outbox SET lease_until = DATE_ADD(NOW(), INTERVAL 60 SECOND) WHERE message_id = ?', [backlogHead]);
+		SELECT id,conversation_id,CASE WHEN room_seq <= 2001 THEN NOW() END FROM message WHERE conversation_id = ? AND id <> ?`, [conversationId,backlogHead]);
+	await Query('UPDATE message_outbox SET lease_until = NOW() + make_interval(secs=>60) WHERE message_id = ?', [backlogHead]);
 	const eligibleRoom = await makeGroup('indexed_ready');
 	const eligibleId = await insertMessage(eligibleRoom, 'eligible new room');
 	const outboxRepository = require("../../../server/src/modules/messaging/repository");
 	const head = await withTransaction(query => outboxRepository.lockAvailableOutboxHead([1],query));
 	assert.deepEqual(head.map(row => row.message_id),[eligibleId], 'leased head blocks its 1000 followers but not a new room');
-	await Query('UPDATE message_outbox SET lease_until = NULL, next_attempt_at = DATE_ADD(NOW(), INTERVAL 60 SECOND) WHERE message_id = ?', [backlogHead]);
+	await Query('UPDATE message_outbox SET lease_until = NULL, next_attempt_at = NOW() + make_interval(secs=>60) WHERE message_id = ?', [backlogHead]);
 	const retryHead = await withTransaction(query => outboxRepository.lockAvailableOutboxHead([1],query));
 	assert.deepEqual(retryHead.map(row => row.message_id),[eligibleId], 'backing-off head still blocks its followers');
 	const plan = await outboxRepository.lockAvailableOutboxHead([1], (sql,bindings) => Query('EXPLAIN ' + sql.replace(' FOR UPDATE SKIP LOCKED',''),bindings));
-	assert.equal(plan.find(row=>row.table==='o').key,'idx_outbox_pending');
-	assert.equal(plan.some(row=>row.table==='m' || row.table==='earlier'),false,'claim never scans historical message rows');
+	const explain=plan.map(row=>row['QUERY PLAN']).join('\n');
+	assert.match(explain,/idx_outbox_pending/);
+	assert.doesNotMatch(explain,/on message\b/i,'claim never scans historical message rows');
 	await Query('DELETE FROM message WHERE conversation_id = ?', [conversationId]);
 	await Query('DELETE FROM message WHERE id = ?', [eligibleId]);
 
@@ -582,7 +583,7 @@ async function finish(code) {
 		}
 		if (userIds.length) {
 			await Query('DELETE FROM friend WHERE owner_id IN (?)', [userIds]);
-			await Query('DELETE FROM user WHERE id IN (?)', [userIds]);
+			await Query('DELETE FROM \"user\" WHERE id IN (?)', [userIds]);
 		}
 	} catch (error) {
 		originalError('[backend-reliability] cleanup failed:', error);

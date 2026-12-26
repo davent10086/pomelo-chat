@@ -27,9 +27,9 @@ test('resource names are unique, production targets and computed cleanup escapes
   assert.throws(() => assertOwnedPath(path.resolve('tmp/tests/../uploads')), /Temporary cleanup/);
   assert.throws(() => assertNotProduction({ NODE_ENV: 'production' }), /production/);
   assert.throws(() => assertNotProduction({ APP_ENV: 'production' }), /production/);
-  assert.throws(() => assertTestTarget('mysql://invalid:invalid@127.0.0.1/production'), /explicit test database/);
-  assert.throws(() => assertTestTarget('postgres://invalid:invalid@127.0.0.1/pomelo_test'), /MySQL/);
-  assert.equal(assertTestTarget('mysql://invalid:invalid@127.0.0.1/pomelo_test').pathname, '/pomelo_test');
+  assert.throws(() => assertTestTarget('postgresql://invalid:invalid@127.0.0.1/production'), /explicit test database/);
+  assert.throws(() => assertTestTarget('mysql://invalid:invalid@127.0.0.1/pomelo_test'), /PostgreSQL/);
+  assert.equal(assertTestTarget('postgresql://invalid:invalid@127.0.0.1/pomelo_test').pathname, '/pomelo_test');
 });
 
 test('summary preserves failed, timed out, skipped and cancelled cases instead of claiming success', async t => {

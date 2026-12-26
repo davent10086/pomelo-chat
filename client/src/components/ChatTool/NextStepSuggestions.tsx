@@ -22,7 +22,7 @@ export default function NextStepSuggestions({ messages, scope, onInsert }: {
 			{loading ? <div role="status"><Spin size="small" /> 正在生成建议…</div> :
 				suggestions.length ? suggestions.map(text => <button type="button" key={text}
 					className={styles.nextStepChoice} onClick={() => { onInsert(text); setOpen(false); }}>{text}</button>) :
-				<p role="status">暂无聊天记录，先聊几句再试试。</p>}
+				<p role="status">{messages.length ? '暂时没有可用建议，请稍后重试。' : '暂无聊天记录，先聊几句再试试。'}</p>}
 		</section>}>
 		<button type="button" className={styles.assistTool} aria-label="下一步建议" aria-expanded={open}>
 			<BulbOutlined aria-hidden="true" /><span>下一步建议</span>

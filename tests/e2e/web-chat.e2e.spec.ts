@@ -78,12 +78,18 @@ test('web login, responsive conversations, message actions and navigation', asyn
   await page.getByLabel('会话详情').click();
   await expect(page.getByText('共享附件')).toBeVisible();
   const tools = page.getByLabel('会话工具');
-  const turns: Array<{room?: string; context: { recentMessagesText: string }}> = [];
+  const turns: Array<{input: string; room?: string; context: { recentMessagesText: string }}> = [];
+  const reviews = new Map([
+    ['为我总结最近的聊天', '设计已定稿 〔设计组〕'],
+    ['那昨天呢？', '昨天确认了设计'],
+    ['总结今天和设计组的聊天', '今天提交了设计'],
+    ['总结和不存在的人的聊天', '没有找到“不存在的人”'],
+  ]);
   const writes: string[] = [];
   await page.route('**/assistant/agent/stream', route => {
     const body = route.request().postDataJSON();
     turns.push(body);
-    const result = body.input.includes('几个回复') ? {content:'请选择回复',replySuggestions:['收到','明天见']} :
+    const result = reviews.has(body.input) ? {content:reviews.get(body.input)} : body.input.includes('几个回复') ? {content:'请选择回复',replySuggestions:['收到','明天见']} :
       body.input.includes('完成待办') ? {content:'已找到要变更的待办',actions:[{
         type:'change_task',confirmationId:'edit-1',requiresConfirmation:true,
         payload:{operation:'complete',before:{id:1,title:'确认交付',status:'open'},after:{id:1,title:'确认交付',status:'completed'}}
@@ -135,34 +141,17 @@ test('web login, responsive conversations, message actions and navigation', asyn
   await prompt.press('Enter');
   await expect(tools.getByText('请核对对应的操作预览')).toBeVisible();
   expect(writes).toEqual(['task-1', 'message-1']);
-  const reviews: Array<{room: string; extraRooms: {room: string}[]; range: {preset:string}}> = [];
-  await page.route('**/assistant/agent/review', route => {
-    const body = route.request().postDataJSON();
-    reviews.push(body);
-    return route.fulfill({ json: { code: 200, data: {
-      room: body.room, coverage: { since: '2026-12-01', until: '2026-12-07', analyzedMessages: 9 },
-      topics: [], questions: [], actions: [], decisions: [],
-      answer: [{ text: '设计已定稿' + reviews.length, sources: [{room:'group', id:8}] }]
-    } } });
-  });
-  await prompt.fill('为我总结最近的聊天');
-  await expect(tools.getByText('最近会话', {exact:true})).toBeVisible();
-  await prompt.press('Enter');
-  await expect(tools.getByText(/设计已定稿1 〔设计组〕/)).toBeVisible();
-  expect(reviews[0]).toMatchObject({room:'direct',extraRooms:[{room:'group'}],range:{preset:'week'}});
-  await prompt.fill('那昨天呢？');
-  await prompt.press('Enter');
-  await expect(tools.getByText(/设计已定稿2/)).toBeVisible();
-  expect(reviews[1]).toMatchObject({room:'direct',extraRooms:[{room:'group'}],range:{preset:'custom'}});
-  await prompt.fill('总结今天和设计组的聊天');
-  await prompt.press('Enter');
-  await expect(tools.getByText(/设计已定稿3/)).toBeVisible();
-  expect(reviews[2]).toMatchObject({room:'group',extraRooms:[],range:{preset:'today'}});
-  await prompt.fill('总结和不存在的人的聊天');
-  await prompt.press('Enter');
-  await expect(tools.getByText('没有找到“不存在的人”',{exact:false})).toBeVisible();
-  expect(reviews).toHaveLength(3);
-  expect(turns).toHaveLength(3);
+  // Natural-language requests use the Agent stream. Only manual review uses /agent/review.
+  for (const [inputText, answer] of reviews) {
+    await prompt.fill(inputText);
+    await prompt.press('Enter');
+    await expect(tools.getByText(answer, { exact: true })).toBeVisible();
+  }
+  expect(turns.slice(3).map(turn => turn.input)).toEqual([...reviews.keys()]);
+  expect(turns.slice(3).every(turn => !turn.room)).toBe(true);
+  expect(turns[3].context.recentMessagesText).toBe('');
+  expect(turns[4].context.recentMessagesText).toContain('设计已定稿');
+  expect(writes).toEqual(['task-1','message-1']);
   const previews:unknown[]=[];
   await page.route('**/assistant/actions/message-draft',route=>{
     const payload=route.request().postDataJSON();

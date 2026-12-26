@@ -1,6 +1,6 @@
 // @tags security regression
 const { serverRequire, serverRoot: testServerRoot, repoRoot: testRepoRoot } = require("../../helpers/paths.cjs");
-/** Real MySQL/Redis + HTTP/multipart regressions for the supplied defect reports. */
+/** Real PostgreSQL/Redis + HTTP/multipart regressions for the supplied defect reports. */
 process.env.NODE_ENV = 'test';
 if (!process.env.DATABASE_URL_TEST || !process.env.TEST_REDIS_KEY_PREFIX || !process.env.UPLOAD_ROOT)
   throw new Error('Run via run-isolated-tests.js regressions');
@@ -30,7 +30,7 @@ let server, limiterServer;
 (async () => {
   await initDatabase();
   const username = 'reg_' + randomUUID().slice(0, 10);
-  const inserted = await Query('INSERT INTO user (username,password,phone) VALUES (?,?,?)', [username, 'test-only', username]);
+  const inserted = await Query('INSERT INTO \"user\" (username,password,phone) VALUES (?,?,?)', [username, 'test-only', username]);
   const token = jwt.sign({ id: inserted.insertId, username }, process.env.JWT_SECRET);
   await better_chat.set(`token:${username}`, token, 'EX', 600);
   const { verifyTokensWithSessions } = require("../../../server/src/modules/identity/session");
@@ -53,7 +53,7 @@ let server, limiterServer;
   assert.equal((await request('/message/history?room=forbidden&type=group')).status, 403);
   assert.equal(await better_chat.get(`token:${username}`), token);
   const peerName = 'peer_' + randomUUID().slice(0, 10);
-  const peer = await Query('INSERT INTO user(username,password,phone) VALUES (?,?,?)', [peerName, 'test-only', peerName]);
+  const peer = await Query('INSERT INTO \"user\"(username,password,phone) VALUES (?,?,?)', [peerName, 'test-only', peerName]);
   const friendGroup = await Query('INSERT INTO friend_group(user_id,username,name) VALUES (?,?,?)', [inserted.insertId, username, 'presence']);
   await Query('INSERT INTO friend(owner_id,user_id,username,group_id,room,online_status) VALUES (?,?,?,?,?,?)', [inserted.insertId, peer.insertId, peerName, friendGroup.insertId, randomUUID(), 'online']);
   const { presenceObservers } = require("../../../server/src/modules/social/public");
@@ -170,7 +170,7 @@ let server, limiterServer;
   assert.ok((await Query('SELECT failed_at FROM message_outbox WHERE message_id=?', [message.insertId]))[0].failed_at, 'bounded retries park the failed message for explicit recovery');
   assert.equal((await outbox.requeueFailedOutbox(message.insertId)).affectedRows, 1);
   assert.equal((await outbox.requeueFailedOutbox(message.insertId)).affectedRows, 0, 'only failed messages may be requeued');
-  await Query('UPDATE message_outbox SET delivered_at=DATE_SUB(NOW(), INTERVAL 8 DAY) WHERE message_id=?', [message.insertId]);
+  await Query('UPDATE message_outbox SET delivered_at=NOW() - make_interval(days=>8) WHERE message_id=?', [message.insertId]);
   await outbox.pruneDeliveredOutbox(7);
   assert.equal((await Query('SELECT message_id FROM message_outbox WHERE message_id=?', [message.insertId])).length, 0);
   assert.equal((await Query('SELECT id FROM message WHERE id=?', [message.insertId])).length, 1, 'retention never deletes message history');

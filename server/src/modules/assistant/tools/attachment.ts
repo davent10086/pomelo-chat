@@ -19,7 +19,7 @@ function checkDimensions(bytes: Buffer, png: boolean) {
 			throw unavailable();
 	};
 	if (png && bytes.length >= 24) return check(bytes.readUInt32BE(16), bytes.readUInt32BE(20));
-	for (let i = 2; !png && i + 9 < bytes.length && bytes[i] === 255;) {
+	for (let i = 2; !png && i + 9 < bytes.length && bytes[i] === 255; ) {
 		const code = bytes[i + 1];
 		if (code === 255) {
 			i++;
@@ -94,14 +94,15 @@ export async function readAttachment(
 	userId: number,
 	messageId: number,
 	signal?: AbortSignal,
-	roomScope?: string
+	roomScope?: string | ReadonlySet<string>
 ) {
 	const lookup = async () => {
-		const page = await messageContextById(userId, messageId, 0, 0);
+		const page = await messageContextById(userId, messageId, 0, 0, roomScope);
 		const row = page?.messages.find(m => m.id === messageId);
 		if (
 			!row ||
-			(roomScope && row.room !== roomScope) ||
+			(roomScope &&
+				(typeof roomScope === 'string' ? row.room !== roomScope : !roomScope.has(row.room))) ||
 			row.recalled_at ||
 			!['file', 'image'].includes(row.media_type) ||
 			!uploadPath(row.content) ||

@@ -117,7 +117,7 @@ export const createIdentityApplication = (dependencies: {
 				return failure(AuthStatus.USER_OR_PASS_ERR);
 			}
 			const user: UserRow = results[0];
-			// MySQL collation aliases must share a bucket based on the stored account ID.
+			// Account aliases must share a bucket based on the stored account ID.
 			if (!(await consumeRateLimit(`auth:account:${user.id}`, boundedInteger('AUTH_ACCOUNT_RATE_LIMIT_MAX', 10), 300, 'reject')))
 				return failure(AssistantStatus.RATE_LIMIT_ERR);
 			// 校验密码：兼容 bcrypt 与旧 MD5
@@ -280,7 +280,7 @@ export const createIdentityApplication = (dependencies: {
 
 			const results_set = await repository.updateUserProfile<WriteResult>([info, username]);
 			if (results_set.affectedRows === 1) {
-				const results_get = await repository.findUpdatedUser<UserRow[]>([username]);
+				const results_get = await repository.findUserByUsername<UserRow[]>([username]);
 				const user: UserRow = results_get[0];
 				const token = await issueToken(user);
 				return success({ token, info: buildInfo(user) });

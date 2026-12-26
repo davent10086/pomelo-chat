@@ -5,28 +5,10 @@ const path = require('node:path');
 process.env.TS_NODE_PROJECT = path.join(testServerRoot, 'tsconfig.json');
 require("../../../server/node_modules/ts-node/register/transpile-only");
 
-const { classifyIntent, chooseAgents } = require("../../../server/src/modules/assistant/agent-orchestrator");
 const { normalizeAgentRequest } = require("../../../server/src/modules/assistant/agent");
 const { validateTaskCandidateSources } = require("../../../server/src/modules/assistant/agent-response");
 const { normalizeUploadMetadata } = require("../../../server/src/shared/file");
 const { hasMcpIdempotencyContract } = require("../../../server/src/modules/assistant/adapters/external-mcp");
-
-const agents = (input, room) => chooseAgents(input, room).map(step => step.agent);
-
-assert.equal(classifyIntent('你好'), 'chat');
-assert.equal(classifyIntent('请总结这段聊天记录'), 'context');
-assert.equal(classifyIntent('提取待办和负责人'), 'todo');
-assert.equal(classifyIntent('帮我写一段回复'), 'reply');
-assert.equal(classifyIntent('总结聊天并生成回复和待办'), 'mixed');
-
-assert.deepEqual(agents('你好'), ['coordinator_agent']);
-assert.ok(agents('你好', 'room-1').includes('chat_context_agent'));
-assert.deepEqual(agents('总结聊天并生成回复和待办'), [
-  'coordinator_agent',
-  'chat_context_agent',
-  'todo_agent',
-  'reply_agent'
-]);
 
 assert.deepEqual(normalizeAgentRequest('room-1', {
   currentChatType: 'group',

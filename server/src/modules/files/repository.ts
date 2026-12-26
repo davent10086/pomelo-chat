@@ -10,7 +10,7 @@ export class StorageQuotaExceeded extends Error {}
 export const reserveFileStorage = async (bindings: [number | string, string, string, string, string, number, null]): Promise<void> => {
 	const [ownerId, hash, ext, , , size] = bindings;
 	await withTransaction(async executor => {
-		const owner = await executor<Array<{ id: number }>>('SELECT id FROM user WHERE id = ? FOR UPDATE', [ownerId]);
+		const owner = await executor<Array<{ id: number }>>('SELECT id FROM "user" WHERE id = ? FOR UPDATE', [ownerId]);
 		if (!owner.length) throw new Error('Upload owner no longer exists');
 		const files = await executor<Array<{ file_hash: string; ext: string; size: number }>>(
 			'SELECT file_hash, ext, size FROM file_metadata WHERE owner_id = ? FOR UPDATE', [ownerId]
@@ -22,7 +22,7 @@ export const reserveFileStorage = async (bindings: [number | string, string, str
 			throw new StorageQuotaExceeded('Stored files exceed user storage budget');
 		await executor(
 			`INSERT INTO file_metadata (owner_id, file_hash, ext, media_type, storage_path, size, mime, status)
- VALUES (?, ?, ?, ?, ?, ?, ?, 'uploading') ON DUPLICATE KEY UPDATE size = VALUES(size)`, bindings
+ VALUES (?, ?, ?, ?, ?, ?, ?, 'uploading') ON CONFLICT (owner_id,file_hash,ext) DO UPDATE SET size = EXCLUDED.size`, bindings
 		);
 	});
 };
@@ -37,7 +37,7 @@ export const upsertReadyFile = <T = unknown>(
 ): Promise<T> => {
 	return executor<T>(
 		`INSERT INTO file_metadata (owner_id, file_hash, ext, media_type, storage_path, size, mime, status)
- VALUES (?, ?, ?, ?, ?, ?, ?, 'ready') ON DUPLICATE KEY UPDATE storage_path = VALUES(storage_path), size = VALUES(size), status = 'ready', updated_at = CURRENT_TIMESTAMP`,
+ VALUES (?, ?, ?, ?, ?, ?, ?, 'ready') ON CONFLICT (owner_id,file_hash,ext) DO UPDATE SET storage_path = EXCLUDED.storage_path, size = EXCLUDED.size, status = 'ready', updated_at = CURRENT_TIMESTAMP`,
 		bindings
 	);
 };

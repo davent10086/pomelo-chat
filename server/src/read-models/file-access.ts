@@ -13,7 +13,7 @@ export const canDownloadFile = async (
 					 OR (m.type = 'group' AND EXISTS (SELECT 1 FROM group_chat gc JOIN group_members gm ON gm.group_id = gc.id WHERE gc.room = m.room AND gm.user_id = ?))
 					)
 				)
-				OR (f.media_type = 'image' AND EXISTS (SELECT 1 FROM user u WHERE u.id = f.owner_id AND u.avatar = f.storage_path))
+				OR (f.media_type = 'image' AND EXISTS (SELECT 1 FROM "user" u WHERE u.id = f.owner_id AND u.avatar = f.storage_path))
 				OR (f.media_type = 'image' AND EXISTS (SELECT 1 FROM group_chat gc WHERE gc.creator_id = f.owner_id AND gc.avatar = f.storage_path))
 			 ) LIMIT 1`,
 		[storagePath, userId, userId, userId]

@@ -3,7 +3,7 @@ import type { SqlQuery } from '../../shared/actor';
 import { ormQuery } from '../../infrastructure/prisma';
 import type { Prisma } from '../../generated/prisma/client';
 export const findPresenceObservers = (bindings: unknown): Promise<Array<{ username: string }>> =>
-	Query('SELECT DISTINCT u.username FROM friend f JOIN friend_group fg ON fg.id = f.group_id JOIN user u ON u.id = fg.user_id WHERE f.username = ?', bindings);
+	Query('SELECT DISTINCT u.username FROM friend f JOIN friend_group fg ON fg.id = f.group_id JOIN "user" u ON u.id = fg.user_id WHERE f.username = ?', bindings);
 export const findAccessibleGroupMembers = (room: string, users: Array<number | string>): Promise<Array<{ user_id: number }>> =>
 	Query('SELECT gm.user_id FROM group_members gm JOIN group_chat gc ON gc.id = gm.group_id WHERE gc.room = ? AND gm.user_id IN (?)', [room, users]);
 export const lockContactGroups = <T = unknown>(
@@ -76,7 +76,7 @@ export const updateOwnedFriend = <T = unknown>(
 	executor: SqlQuery = Query
 ): Promise<T> => {
 	return executor<T>(
-		`UPDATE friend AS f JOIN friend_group AS target ON target.id = ? AND target.user_id = ? JOIN friend_group AS owner ON owner.id = f.group_id AND owner.user_id = ? SET f.remark = ?, f.group_id = ? WHERE f.id = ?`,
+		`WITH ids AS (SELECT ?::int target_id, ?::int target_owner, ?::int owner_id) UPDATE friend AS f SET remark = ?, group_id = ? FROM ids, friend_group target, friend_group owner WHERE target.id=ids.target_id AND target.user_id=ids.target_owner AND owner.id=f.group_id AND owner.user_id=ids.owner_id AND f.id=?`,
 		bindings
 	);
 };
@@ -148,7 +148,7 @@ export const searchGroupDirectory = <T = unknown>(
 		`SELECT gc.id AS group_id, gc.name, gc.avatar,
 			 (SELECT COUNT(*) FROM group_members gm WHERE gm.group_id = gc.id) AS number,
 			 EXISTS(SELECT 1 FROM group_members gm WHERE gm.group_id = gc.id AND gm.user_id = ?) AS status
-			 FROM group_chat gc WHERE gc.name LIKE ? ESCAPE '!' AND gc.id > ? ORDER BY gc.id LIMIT ?`,
+			 FROM group_chat gc WHERE gc.name ILIKE ? ESCAPE '!' AND gc.id > ? ORDER BY gc.id LIMIT ?`,
 		bindings
 	);
 };
@@ -161,7 +161,7 @@ export const findExistingInvitees = <T = unknown>(
 		`
 			SELECT user_id
 			FROM group_members
-			WHERE group_id = ? AND FIND_IN_SET(user_id, ?)
+			WHERE group_id = ? AND user_id::text = ANY(string_to_array(?, ','))
 		`,
 		bindings
 	);

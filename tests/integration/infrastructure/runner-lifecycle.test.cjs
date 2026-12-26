@@ -9,9 +9,9 @@ const { createEnvironment } = require('../../helpers/environment.cjs');
 const { runProcess } = require('../../helpers/process.cjs');
 
 test('real service cleanup drops only the owned DB/prefix and is idempotent', async () => {
-  const mysql = serverRequire('mysql2/promise');
+  const {Client} = serverRequire('pg');
   const Redis = serverRequire('ioredis');
-  const parent = await mysql.createConnection(process.env.DATABASE_URL_TEST);
+  const parent = new Client({connectionString:process.env.DATABASE_URL_TEST}); await parent.connect();
   const redis = new Redis(process.env.REDIS_URL_TEST, { maxRetriesPerRequest: 0 });
   const sentinel = `${process.env.TEST_REDIS_KEY_PREFIX}parent-sentinel`;
   const owned = await createEnvironment('lifecycle', { services: true, sourceEnv: process.env });
@@ -20,7 +20,7 @@ test('real service cleanup drops only the owned DB/prefix and is idempotent', as
     await fs.writeFile(path.join(owned.temporary, 'temporary'), 'remove');
     await owned.close(); await owned.close();
     assert.equal(await redis.get(sentinel), 'keep'); assert.equal(await redis.get(`${owned.prefix}child`), null);
-    assert.equal((await parent.query('SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME=?', [owned.database]))[0].length, 0);
+    assert.equal((await parent.query('SELECT datname FROM pg_database WHERE datname=$1', [owned.database])).rows.length, 0);
     assert.equal(await fs.stat(owned.temporary).then(() => true).catch(() => false), false);
   } finally { await owned.close(); await redis.del(sentinel); redis.disconnect(); await parent.end(); }
 });

@@ -4,7 +4,7 @@ import { normalizeDatabaseValue, encodeDatabaseValues } from './prisma';
 
 const identifier = (key: string): Prisma.Sql => {
 	if (!/^[a-z_][a-z0-9_]*$/i.test(key)) throw new Error('Invalid SQL assignment column');
-	return Prisma.raw('`' + key + '`');
+	return Prisma.raw('"' + key + '"');
 };
 const parameter = (value: unknown): Prisma.Sql => {
 	if (Array.isArray(value)) {
@@ -30,9 +30,16 @@ const parameter = (value: unknown): Prisma.Sql => {
 	return Prisma.sql`${encodeDatabaseValues(value ?? null)}`;
 };
 
-/** Convert existing mysql2 placeholders to bound Prisma SQL; never interpolate values as text. */
+/** Convert existing repository placeholders to bound Prisma SQL; never interpolate values as text. */
 export const bindSql = (text: string, bindings?: unknown): Prisma.Sql => {
 	const values = bindings === undefined ? [] : Array.isArray(bindings) ? bindings : [bindings];
+	const insert = /^INSERT INTO (\w+|"user") SET \?$/i.exec(text);
+	if (insert) {
+		const record = values[0] as Record<string, unknown>;
+		if (values.length !== 1 || !record || !Object.keys(record).length)
+			throw new Error('Empty insert');
+		return Prisma.sql`INSERT INTO ${identifier(insert[1].replace(/"/g, ''))} (${Prisma.join(Object.keys(record).map(identifier))}) VALUES (${Prisma.join(Object.values(record).map(parameter))})`;
+	}
 	const parts: Prisma.Sql[] = [];
 	let start = 0,
 		index = 0,
@@ -98,13 +105,15 @@ export const executeSql = async <T>(
 	bindings?: unknown
 ): Promise<T> => {
 	const sql = bindSql(text, bindings);
-	if (/^\s*(SELECT|SHOW|EXPLAIN|DESCRIBE|WITH)\b/i.test(text))
+	if (/^\s*(SELECT|SHOW|EXPLAIN)\b/i.test(text))
 		return normalizeDatabaseValue(await client.$queryRaw(sql)) as T;
-	const affectedRows = await client.$executeRaw(sql);
-	if (/^\s*INSERT\b/i.test(text)) {
-		// Caller supplies a transaction for INSERT so LAST_INSERT_ID uses that same connection.
-		const rows = await client.$queryRaw<Array<{ id: bigint }>>`SELECT LAST_INSERT_ID() AS id`;
-		return { affectedRows, insertId: normalizeDatabaseValue(rows[0].id) } as T;
+	if (
+		/^\s*INSERT INTO (conversation|conversation_read|message_statistics|file_metadata|mcp_audit_log|message|friend|friend_group|group_chat|group_members|assistant_task|assistant_memory|"user"|user)(?:\s|\()/i.test(
+			text
+		)
+	) {
+		const rows = await client.$queryRaw<Array<{ id: number }>>(Prisma.sql`${sql} RETURNING id`);
+		return { affectedRows: rows.length, insertId: rows[0]?.id } as T;
 	}
-	return { affectedRows } as T;
+	return { affectedRows: await client.$executeRaw(sql) } as T;
 };

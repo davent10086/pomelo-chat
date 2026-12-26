@@ -19,7 +19,7 @@ queryModule.Query = async (sql, values = []) => {
 	if (normalized.includes('from message as m') && normalized.includes('where m.id = ? limit 1')) {
 		return messages.filter(item => item.id === values[0]);
 	}
-	if (normalized.includes('from message as m') && normalized.includes('m.content like')) {
+	if (normalized.includes('from message as m') && normalized.includes('m.content ilike')) {
 		assert.match(normalized, /m\.room = \?/);
 		return messages.filter(item => item.room === values[0] && item.content.includes('100%') && (!values.includes(11) || item.id < 11))
 			.reverse().slice(0, values.at(-1));
@@ -45,7 +45,7 @@ const call = (userId, name, args) => executePomeloTool({ userId, currentRoom: 'r
 	assert.deepEqual(first.matches.map(item => item.id), [11]);
 	assert.equal(first.hasMore, true);
 	assert.equal(first.nextBeforeId, 11);
-	assert.ok(calls.some(item => item.sql.includes("m.content like ? escape '!'") && item.values.includes('%100!%%')));
+	assert.ok(calls.some(item => item.sql.includes("m.content ilike ? escape '!'") && item.values.includes('%100!%%')));
 	const second = await call(1, 'search_messages', { query: '100%', beforeId: 11 });
 	assert.deepEqual(second.matches.map(item => item.id), [10]);
 	await assert.rejects(call(2, 'search_messages', { query: '100%' }), error => error.code === 'TARGET_UNAVAILABLE');

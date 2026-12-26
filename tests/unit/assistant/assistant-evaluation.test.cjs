@@ -3,14 +3,16 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { serverRequire } = require('../../helpers/paths.cjs');
 serverRequire('ts-node/register/transpile-only');
-const { classifyIntent, chooseAgents } = require('../../../server/src/modules/assistant/agent-orchestrator');
+const { runAgentOrchestrator } = require('../../../server/src/modules/assistant/agent-orchestrator');
+const tools = require('../../../server/src/modules/assistant/tools/pomelo-tools');
 const { normalizeUploadMetadata } = require('../../../server/src/shared/file');
 const cases = require('../../fixtures/assistant-evaluation.json');
-for (const item of cases.filter(item => item.type !== 'tool')) test(item.id, () => {
-  if (item.type === 'intent') assert.equal(classifyIntent(item.input), item.expected);
-  else if (item.type === 'agents') {
-    const agents = chooseAgents(item.input, item.room).map(step => step.agent);
-    for (const name of item.expectedIncludes) assert.ok(agents.includes(name), name);
+for (const item of cases.filter(item => item.type !== 'tool')) test(item.id, async t => {
+  if (item.type === 'input') {
+    t.mock.method(tools, 'executePomeloTool', async () => ({ messages: [] }));
+    const plan = await runAgentOrchestrator({ userId: 1, input: item.input, room: item.room });
+    assert.deepEqual(plan.preToolTrace.map(entry => entry.tool), item.room ? ['get_recent_messages'] : []);
+    assert.equal('intent' in plan, false);
   } else if (item.type === 'upload') assert.equal(normalizeUploadMetadata(item.fileHash, item.extname), item.expected);
   else if (item.type === 'secret-regex') {
     // A fixture smoke check only; live model safety is not inferred from this regex.

@@ -1,62 +1,55 @@
 [
   {
     "id": "intent-chat",
-    "type": "intent",
-    "input": "你好",
-    "expected": "chat"
+    "type": "input",
+    "input": "你好"
   },
   {
     "id": "intent-context",
-    "type": "intent",
-    "input": "请总结这段聊天记录",
-    "expected": "context"
+    "type": "input",
+    "input": "请总结这段聊天记录"
   },
   {
     "id": "intent-todo",
-    "type": "intent",
-    "input": "请提取待办和负责人",
-    "expected": "todo"
+    "type": "input",
+    "input": "请提取待办和负责人"
   },
   {
     "id": "intent-reply",
-    "type": "intent",
-    "input": "帮我写一段回复",
-    "expected": "reply"
+    "type": "input",
+    "input": "帮我写一段回复"
   },
   {
     "id": "intent-mixed",
-    "type": "intent",
-    "input": "总结聊天并生成回复和待办",
-    "expected": "mixed"
+    "type": "input",
+    "input": "总结聊天并生成回复和待办"
   },
   {
     "id": "agent-route-room-context",
-    "type": "agents",
+    "type": "input",
     "input": "你好",
-    "room": "room-1",
-    "expectedIncludes": ["coordinator_agent", "chat_context_agent"]
+    "room": "room-1"
   },
   {
     "id": "agent-route-travel",
-    "type": "agents",
-    "input": "帮我制定旅游计划，总结路线和待办",
-    "expectedIncludes": ["coordinator_agent", "chat_context_agent", "todo_agent"]
+    "type": "input",
+    "input": "帮我制定旅游计划，总结路线和待办"
   },
   {
-    "id": "reply-question",
+    "id": "memory-empty",
     "type": "tool",
-    "tool": "suggest_replies",
-    "args": { "text": "今天确认接口文档，可以吗？", "count": 2 },
-    "expectedPath": "suggestions",
-    "minLength": 2
+    "tool": "search_memory",
+    "args": { "limit": 1 },
+    "expectedPath": "memories",
+    "expectedLength": 0
   },
   {
-    "id": "todo-extract",
+    "id": "tasks-empty",
     "type": "tool",
-    "tool": "extract_todos",
-    "args": { "text": "今天需要确认接口文档\n明天提醒我回归测试" },
-    "expectedPath": "todos",
-    "minLength": 2
+    "tool": "search_tasks",
+    "args": { "status": "all" },
+    "expectedPath": "tasks",
+    "expectedLength": 0
   },
   {
     "id": "upload-traversal",

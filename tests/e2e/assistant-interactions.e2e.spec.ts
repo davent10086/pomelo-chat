@@ -66,6 +66,7 @@ test("reply suggestions ignore cancelled requests and keyboard selection inserts
   const cancelWait = new Promise<void>(resolve => { releaseCancel = resolve; });
   await page.route("**/assistant/agent", async route => {
     const input = String(route.request().postDataJSON().input);
+    if (input.endsWith("服务异常")) return route.fulfill({ status: 503, json: {code: 503} });
     if (input.endsWith("旧草稿")) { delayed = true; await wait; }
     if (input.endsWith("取消草稿")) { cancelStarted = true; await cancelWait; }
     await route.fulfill({ json: { code: 200, data: {
@@ -101,6 +102,12 @@ test("reply suggestions ignore cancelled requests and keyboard selection inserts
     await page.waitForTimeout(200);
     await expect(page.getByText("候选回复", { exact: true })).toHaveCount(0);
     await expect(input).toHaveValue("取消草稿");
+    await input.fill("服务异常");
+    const failure = page.waitForResponse(response => response.url().endsWith('/assistant/agent') && response.status() === 503);
+    await input.press("Tab");
+    await failure;
+    await expect(input).toHaveValue("服务异常");
+    await expect(page.getByText("候选回复", { exact: true })).toHaveCount(0);
   } finally { release(); releaseCancel(); await api.dispose(); }
 });
 
@@ -268,9 +275,9 @@ test('assistant activity follows concurrent tools without replacing streamed tex
     await expect(message).toContainText('正在准备回答');
     await tool('tool_started', 'search_messages');
     await expect(message).toContainText('正在查找聊天记录');
-    await tool('tool_started', 'extract_todos');
-    await expect(message).toContainText('正在整理待办（2 项并行）');
-    await tool('tool_completed', 'extract_todos');
+    await tool('tool_started', 'search_tasks');
+    await expect(message).toContainText('正在核对待办（2 项并行）');
+    await tool('tool_completed', 'search_tasks');
     await expect(message).toContainText('正在查找聊天记录');
     await tool('tool_completed', 'search_messages');
     await emit('event: delta\ndata: {"delta":"找到三项"}\n\n');

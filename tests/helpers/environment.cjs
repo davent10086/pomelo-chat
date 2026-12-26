@@ -10,8 +10,8 @@ const assertNotProduction = (env = process.env) => {
 };
 const assertTestTarget = value => {
   const url = new URL(value);
-  if (url.protocol !== 'mysql:' || !/(^|[_-])test([_-]|$)|[_-]test$/i.test(decodeURIComponent(url.pathname.slice(1))))
-    throw new Error('DATABASE_URL_TEST must name an explicit test database (MySQL)');
+  if (!['postgresql:', 'postgres:'].includes(url.protocol) || !/(^|[_-])test([_-]|$)|[_-]test$/i.test(decodeURIComponent(url.pathname.slice(1))))
+    throw new Error('DATABASE_URL_TEST must name an explicit test database (PostgreSQL)');
   return url;
 };
 const assertOwnedPath = target => {
@@ -33,7 +33,7 @@ const loadConfiguration = async () => {
 const deterministicEnv = env => ({
   ...env, NODE_ENV: 'test', APP_ENV: 'test', TS_NODE_PROJECT: path.join(serverRoot, 'tsconfig.json'), TS_NODE_FILES: 'true',
   JWT_SECRET: 'isolated-test-secret-not-for-production', REQUEST_LOGS: 'false',
-  AI_API_KEY: '', DASHSCOPE_API_KEY: '', DEEPSEEK_API_KEY: '', OPENAI_API_KEY: '', MCP_SERVERS_JSON: '[]',
+  AI_VECTOR_SEARCH: 'false', AI_API_KEY: '', DASHSCOPE_API_KEY: '', DEEPSEEK_API_KEY: '', OPENAI_API_KEY: '', MCP_SERVERS_JSON: '[]',
 });
 
 /** Own exactly one database, Redis prefix and temporary directory. Cleanup is idempotent. */
@@ -69,9 +69,9 @@ const createEnvironment = async (suite, { services = false, sourceEnv, id = runI
       try {
         if (created) {
           assert.match(database, /^pomelo_[a-z]+_test_\d+_[a-f0-9]{12}$/);
-          await admin.query('DROP DATABASE ??', [database]);
+          await admin.query('DROP DATABASE "'+database+'" WITH (FORCE)');
         }
-      } catch (error) { errors.push(new Error(`MySQL cleanup failed: ${error.code || error.name}`)); }
+      } catch (error) { errors.push(new Error(`PostgreSQL cleanup failed: ${error.code || error.name}`)); }
       finally { await admin.end().catch(() => undefined); }
     }
     try { await fs.rm(assertOwnedPath(temporary), { recursive: true, force: true }); }
@@ -80,20 +80,21 @@ const createEnvironment = async (suite, { services = false, sourceEnv, id = runI
   })();
   try {
     if (services) {
-      const configured = configuration.DATABASE_URL_TEST || configuration.TEST_DATABASE_URL;
+      const configured = configuration.DATABASE_URL_TEST || configuration.TEST_DATABASE_URL || configuration.PG_TEST_ADMIN_URL;
       const target = configured ? assertTestTarget(configured) : undefined;
       database = `pomelo_${suite.replace(/[^a-z]/g, '')}_test_${id.slice(5)}`;
-      const mysql = serverRequire('mysql2/promise');
-      admin = await mysql.createConnection({ host: target?.hostname || configuration.DB_HOST || '127.0.0.1',
-        port: Number(target?.port || configuration.DB_PORT || 3306),
-        user: target ? decodeURIComponent(target.username) : configuration.DB_USER || 'root',
-        password: target ? decodeURIComponent(target.password) : configuration.DB_PASSWORD || '', connectTimeout: 5000 });
-      await admin.query('CREATE DATABASE ?? CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci', [database]);
+      const {Client} = serverRequire('pg');
+      admin = new Client({ database:'postgres', host: target?.hostname || configuration.DB_HOST || '127.0.0.1',
+        port: Number(target?.port || configuration.DB_PORT || 5432),
+        user: target ? decodeURIComponent(target.username) : configuration.DB_USER || 'pomelo',
+        password: target ? decodeURIComponent(target.password) : configuration.DB_PASSWORD || '', connectionTimeoutMillis: 5000 });
+      await admin.connect();
+      await admin.query('CREATE DATABASE "'+database+'"');
       created = true;
-      const url = new URL('mysql://localhost');
+      const url = new URL('postgresql://localhost');
       url.hostname = target?.hostname || configuration.DB_HOST || '127.0.0.1';
-      url.port = target?.port || configuration.DB_PORT || '3306';
-      url.username = target ? decodeURIComponent(target.username) : configuration.DB_USER || 'root';
+      url.port = target?.port || configuration.DB_PORT || '5432';
+      url.username = target ? decodeURIComponent(target.username) : configuration.DB_USER || 'pomelo';
       url.password = target ? decodeURIComponent(target.password) : configuration.DB_PASSWORD || '';
       url.pathname = '/' + database;
       env.DATABASE_URL_TEST = url.toString(); env.TEST_DATABASE_URL = url.toString();
@@ -105,7 +106,7 @@ const createEnvironment = async (suite, { services = false, sourceEnv, id = runI
       await redis.connect(); await redis.ping();
     } else {
       // Unit tests cannot accidentally connect to the developer's configured services.
-      env.DATABASE_URL_TEST = 'mysql://test:test@127.0.0.1:1/pomelo_unit_test';
+      env.DATABASE_URL_TEST = 'postgresql://test:test@127.0.0.1:1/pomelo_unit_test';
       env.TEST_DATABASE_URL = env.DATABASE_URL_TEST; env.DATABASE_URL = env.DATABASE_URL_TEST;
       env.DB_NAME = 'pomelo_unit_test'; env.REDIS_URL = 'redis://127.0.0.1:1/15'; env.REDIS_URL_TEST = env.REDIS_URL;
     }

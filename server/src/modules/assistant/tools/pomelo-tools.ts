@@ -1,3 +1,4 @@
+import { embedTexts, embeddingModel, indexBatch, vectorsEnabled } from '../embeddings';
 import { requestUsage } from '../usage';
 import { readAttachment } from './attachment';
 import {
@@ -17,7 +18,7 @@ export interface PomeloToolContext {
 	userId: number;
 	currentRoom?: string;
 	signal?: AbortSignal;
-	roomScope?: string;
+	roomScope?: string | ReadonlySet<string>;
 	budget?: { calls: number; reviews: number; attachments: number };
 	seenTasks?: Set<number>;
 	confirmationId?: string;
@@ -29,7 +30,7 @@ export interface PomeloToolContext {
 export interface PomeloToolDefinition {
 	name: string;
 	description: string;
-	kind: 'read' | 'suggestion' | 'write';
+	kind: 'read' | 'write';
 	inputSchema: Record<string, unknown>;
 	outputSchema: Record<string, unknown>;
 }
@@ -100,6 +101,12 @@ const recentMessagesSchema = z.object({
 });
 
 const searchMessagesSchema = z.object({
+	semantic: z
+		.boolean()
+		.optional()
+		.describe(
+			'Use true for paraphrases and topic search with query. Ranked top matches only, no pagination.'
+		),
 	reviewQuestion: z
 		.string()
 		.trim()
@@ -110,7 +117,13 @@ const searchMessagesSchema = z.object({
 			'Optional evidence-based multi-room synthesis with one earlier-page retry. Use with rooms and dates only. Defaults to last 7 days.'
 		),
 	room: z.string().min(1).max(255).optional().describe('Room id; defaults to the current room.'),
-	query: z.string().trim().min(1).max(100).optional(),
+	query: z
+		.string()
+		.trim()
+		.min(1)
+		.max(100)
+		.optional()
+		.describe('严格连续子串。近期或多项事实直接读原文，省略此字段。'),
 	rooms: z.array(z.string().min(1).max(128)).min(1).max(5).optional(),
 	senderId: z.number().int().positive().optional(),
 	mediaType: z.enum(['text', 'image', 'file', 'video']).optional(),
@@ -139,21 +152,6 @@ const listTasksSchema = z.object({
 
 const searchSchema = z.object({
 	query: z.string().trim().min(1).max(120).describe('Search keyword.')
-});
-
-const extractTodosSchema = z.object({
-	text: z.string().min(1).max(20000).describe('Text to inspect for todo items.')
-});
-
-const suggestRepliesSchema = z.object({
-	text: z.string().min(1).max(20000).describe('Recent conversation context.'),
-	count: z
-		.number()
-		.int()
-		.min(1)
-		.max(5)
-		.optional()
-		.describe('Suggestion count. Defaults to 3, maximum 5.')
 });
 
 const memorySearchSchema = z.object({
@@ -186,6 +184,9 @@ export const getRecentMessagesForRoom = async (
 	return recentRoomMessages(userId, room, type, limit);
 };
 
+const inScope = (scope: PomeloToolContext['roomScope'], room: string) =>
+	!scope || (typeof scope === 'string' ? scope === room : scope.has(room));
+
 const asText = (value: unknown): string => (typeof value === 'string' ? value : '');
 
 const presentMessage = (item: RecentMessageRow) => ({
@@ -211,6 +212,7 @@ const toolOutputs = {
 	get_recent_messages: z.object({ messages: z.array(messageOutput) }),
 	search_messages: z.object({
 		matches: z.array(messageOutput),
+		retrieval: z.enum(['hybrid', 'keyword-fallback']).optional(),
 		review: z
 			.object({
 				coverage: z.unknown(),
@@ -265,8 +267,6 @@ const toolOutputs = {
 			})
 		)
 	}),
-	extract_todos: z.object({ todos: z.array(z.object({ title: z.string() })) }),
-	suggest_replies: z.object({ source: z.string(), suggestions: z.array(z.string()) }),
 	search_memory: z.object({
 		memories: z.array(
 			z.object({
@@ -343,10 +343,11 @@ const pomeloToolSpecs: PomeloToolSpec[] = [
 		}),
 		run: async ({ userId, roomScope: restricted }, args) => {
 			const room = asText(args.room);
+			if (!inScope(restricted, room))
+				throw new ToolExecutionError('TARGET_UNAVAILABLE', 'Room unavailable.');
 			const type = await accessibleRoomType(userId, room);
 			const target = type && (await resolveMessageRecipient(userId, room, type));
-			if (!target || (args.room && restricted && restricted !== room))
-				throw new ToolExecutionError('TARGET_UNAVAILABLE', 'Room unavailable.');
+			if (!target) throw new ToolExecutionError('TARGET_UNAVAILABLE', 'Room unavailable.');
 			if (type === 'private') return { ...target, hasMore: false };
 			const rows = await joinedRoomMembers(userId, room, Number(args.afterId) || 0);
 			return {
@@ -382,9 +383,12 @@ const pomeloToolSpecs: PomeloToolSpec[] = [
 		kind: 'read',
 		schema: recentMessagesSchema,
 		run: async (context, args) => {
+			const room = asText(args.room) || context.currentRoom || '';
+			if (!inScope(context.roomScope, room))
+				throw new ToolExecutionError('TARGET_UNAVAILABLE', 'Room unavailable.');
 			const messages = await getRecentMessagesForRoom(
 				context.userId,
-				asText(args.room) || context.currentRoom || '',
+				room,
 				Number(args.limit) || 30
 			);
 			return {
@@ -404,7 +408,7 @@ const pomeloToolSpecs: PomeloToolSpec[] = [
 		name: 'search_messages',
 		output: toolOutputs.search_messages,
 		description:
-			'Read or search visible messages newest first, up to 5 rooms per call. Omit query for recent/history. Query matches text, or filenames with mediaType file/image/video. Dates are Shanghai. mentionedMe uses literal @name. Page back with nextBeforeId.',
+			'当前聊天近期原文直接传 {}。多会话相同条件用 rooms 数组一次查完（最多5个），不要按会话拆开。查近期消息省略 query；按主题查只传一个共有短词，多个词拼接会被视为一段连续原文。 Query matches text, or filenames with mediaType file/image/video. Dates are Shanghai. mentionedMe uses literal @name. Page back with nextBeforeId.',
 		kind: 'read',
 		schema: searchMessagesSchema,
 		run: async (context, args) => {
@@ -413,7 +417,7 @@ const pomeloToolSpecs: PomeloToolSpec[] = [
 					(args.rooms as string[] | undefined) || [asText(args.room) || context.currentRoom || '']
 				)
 			];
-			if (context.roomScope && rooms.some(room => room !== context.roomScope))
+			if (context.roomScope && rooms.some(room => !inScope(context.roomScope, room)))
 				throw new ToolExecutionError('TARGET_UNAVAILABLE', 'Outside current conversation.');
 			if (args.rooms && args.room)
 				throw new ToolExecutionError('INVALID_ARGUMENTS', 'Use room or rooms, not both.');
@@ -429,8 +433,9 @@ const pomeloToolSpecs: PomeloToolSpec[] = [
 						'INVALID_ARGUMENTS',
 						'Supply rooms and both dates or neither date for a review.'
 					);
-				const { normalizeReviewInput, runConversationReview } =
-					await import('../conversation-review');
+				const { normalizeReviewInput, runConversationReview } = await import(
+					'../conversation-review'
+				);
 				const scope = normalizeReviewInput({
 					room: rooms[0],
 					extraRooms: rooms.slice(1).map(room => ({ room })),
@@ -461,6 +466,23 @@ const pomeloToolSpecs: PomeloToolSpec[] = [
 			const mediaType = args.mediaType as RecentMessageRow['media_type'] | undefined;
 			const keyword = asText(args.query);
 			const byFile = mediaType && mediaType !== 'text';
+			let vector: string | undefined;
+			const hybrid = args.semantic === true && !!keyword && !byFile && !args.beforeId;
+			if (hybrid && vectorsEnabled()) {
+				try {
+					for (const room of rooms) {
+						if (!room || !(await accessibleRoomType(context.userId, room)))
+							throw new ToolExecutionError('TARGET_UNAVAILABLE', 'Room unavailable.');
+					}
+					const [queryVector] = await embedTexts([keyword], context.signal);
+					for (const room of rooms) await indexBatch(room, context.signal);
+					vector = queryVector;
+				} catch (error) {
+					context.signal?.throwIfAborted();
+					if (error instanceof ToolExecutionError) throw error;
+					console.warn('[assistant] semantic retrieval unavailable, using keyword search');
+				}
+			}
 			const pages = await Promise.all(
 				rooms.map(async room => {
 					const type = await accessibleRoomType(context.userId, room);
@@ -468,6 +490,7 @@ const pomeloToolSpecs: PomeloToolSpec[] = [
 						type &&
 						(await searchRoomMessages(context.userId, room, type, {
 							query: byFile ? undefined : keyword,
+							semantic: vector ? { vector, model: embeddingModel } : undefined,
 							fileQuery: byFile ? keyword : undefined,
 							since: args.since as string | undefined,
 							until: args.until as string | undefined,
@@ -483,7 +506,9 @@ const pomeloToolSpecs: PomeloToolSpec[] = [
 					return page;
 				})
 			);
-			const rows = pages.flatMap(page => page.messages).sort((a, b) => b.id - a.id);
+			const rows = pages
+				.flatMap(page => page.messages)
+				.sort((a, b) => (b.relevance ?? 0) - (a.relevance ?? 0) || b.id - a.id);
 			const hasMore = rows.length > limit || pages.some(page => page.hasMore);
 			const matches = rows.slice(0, limit).map(row => ({
 				...presentMessage(row),
@@ -492,7 +517,13 @@ const pomeloToolSpecs: PomeloToolSpec[] = [
 				fromMe: Number(row.sender_id) === context.userId,
 				fileName: row.file_name || undefined
 			}));
-			return { matches, hasMore, nextBeforeId: hasMore ? matches.at(-1)?.id : undefined };
+			if (vector) return { matches, hasMore: false, retrieval: 'hybrid' };
+			return {
+				matches,
+				hasMore,
+				...(hybrid ? { retrieval: 'keyword-fallback' } : {}),
+				nextBeforeId: hasMore ? matches.at(-1)?.id : undefined
+			};
 		}
 	},
 	{
@@ -508,9 +539,10 @@ const pomeloToolSpecs: PomeloToolSpec[] = [
 				context.userId,
 				messageId,
 				Number(args.before ?? 3),
-				Number(args.after ?? 3)
+				Number(args.after ?? 3),
+				context.roomScope
 			);
-			if (!result || (context.roomScope && context.roomScope !== result.room))
+			if (!result || !inScope(context.roomScope, result.room))
 				throw new ToolExecutionError(
 					'TARGET_UNAVAILABLE',
 					'Message is unavailable or inaccessible.'
@@ -542,7 +574,7 @@ const pomeloToolSpecs: PomeloToolSpec[] = [
 				['due', 'due']
 			]) {
 				if (args[key]) {
-					conditions.push('LOCATE(?, ' + column + ') > 0');
+					conditions.push('strpos(lower(' + column + '), lower(?)) > 0');
 					values.push(args[key]);
 				}
 			}
@@ -586,69 +618,6 @@ const pomeloToolSpecs: PomeloToolSpec[] = [
 		run: async (context, args) => {
 			const rows = await searchJoinedGroups(context.userId, asText(args.query));
 			return { groups: rows };
-		}
-	},
-	{
-		name: 'extract_todos',
-		output: toolOutputs.extract_todos,
-		description:
-			'Find todo suggestions using keyword rules in text. This tool only suggests and never writes data.',
-		kind: 'suggestion',
-		schema: extractTodosSchema,
-		run: async (_context, args) => {
-			const lines = asText(args.text)
-				.split(/\n+/)
-				.map(item => item.trim())
-				.filter(item =>
-					/(\u5f85\u529e|\u63d0\u9192|\u8bb0\u5f97|\u9700\u8981|\u660e\u5929|\u4eca\u5929|\u4e0b\u5468|\u5468[一二三四五六日天]|todo)/i.test(
-						item
-					)
-				)
-				.slice(0, 8);
-			return { todos: lines.map(title => ({ title })) };
-		}
-	},
-	{
-		name: 'suggest_replies',
-		output: toolOutputs.suggest_replies,
-		description:
-			'Suggest short replies using predefined templates. This tool never sends messages.',
-		kind: 'suggestion',
-		schema: suggestRepliesSchema,
-		run: async (_context, args) => {
-			const safeCount = Math.max(1, Math.min(Number(args.count) || 3, 5));
-			const base = asText(args.text).trim();
-			const lower = base.toLowerCase();
-			const suggestions =
-				lower.includes('?') || lower.includes('\uff1f')
-					? [
-							'\u6211\u5148\u6838\u5bf9\u8fd9\u4e2a\u95ee\u9898\uff0c\u7a0d\u540e\u7ed9\u4f60\u660e\u786e\u7b54\u590d\u3002',
-							'\u53ef\u4ee5\uff0c\u6211\u4f1a\u6839\u636e\u8fd9\u4e2a\u65b9\u5411\u5904\u7406\u3002',
-							'\u6211\u9700\u8981\u5148\u786e\u8ba4\u4e00\u4e2a\u7ec6\u8282\uff0c\u7136\u540e\u56de\u590d\u4f60\u3002'
-						]
-					: lower.includes('\u8c22\u8c22') || lower.includes('thanks')
-						? [
-								'\u4e0d\u5ba2\u6c14\uff0c\u6709\u9700\u8981\u968f\u65f6\u544a\u8bc9\u6211\u3002',
-								'\u6536\u5230\uff0c\u6211\u4f1a\u7ee7\u7eed\u8ddf\u8fdb\u3002',
-								'\u597d\u7684\uff0c\u6211\u4eec\u4fdd\u6301\u540c\u6b65\u3002'
-							]
-						: /(bug|error|issue|\u95ee\u9898|\u5f02\u5e38|\u6545\u969c)/i.test(lower)
-							? [
-									'\u6536\u5230\uff0c\u6211\u5148\u6392\u67e5\u8fd9\u4e2a\u95ee\u9898\u3002',
-									'\u6211\u4f1a\u8ddf\u8fdb\u5904\u7406\uff0c\u6709\u7ed3\u679c\u53ca\u65f6\u540c\u6b65\u3002',
-									'\u8bf7\u518d\u63d0\u4f9b\u4e00\u4e2a\u590d\u73b0\u6b65\u9aa4\uff0c\u65b9\u4fbf\u6211\u5b9a\u4f4d\u3002'
-								]
-							: [
-									'\u6211\u7406\u89e3\u4e86\uff0c\u6211\u6765\u8ddf\u8fdb\u8fd9\u4ef6\u4e8b\u3002',
-									'\u53ef\u4ee5\uff0c\u6211\u7a0d\u540e\u628a\u7ed3\u679c\u540c\u6b65\u7ed9\u4f60\u3002',
-									'\u8fd9\u4e2a\u601d\u8def\u4e0d\u9519\uff0c\u6211\u4eec\u53ef\u4ee5\u5148\u4ece\u6700\u5173\u952e\u7684\u4e00\u6b65\u5f00\u59cb\u3002',
-									'\u6211\u9700\u8981\u518d\u786e\u8ba4\u4e00\u4e2a\u7ec6\u8282\uff0c\u7136\u540e\u5c31\u80fd\u7ee7\u7eed\u63a8\u8fdb\u3002',
-									'\u6536\u5230\uff0c\u6211\u4f1a\u6309\u8fd9\u4e2a\u65b9\u5411\u5904\u7406\u3002'
-								];
-			return {
-				source: base.slice(0, 200),
-				suggestions: suggestions.slice(0, safeCount)
-			};
 		}
 	},
 	{
@@ -715,20 +684,24 @@ const internalNames = new Set([
 	'get_recent_messages',
 	'search_contacts',
 	'search_groups',
-	'list_my_tasks',
-	'extract_todos',
-	'suggest_replies'
+	'list_my_tasks'
 ]);
 pomeloToolSpecs.push({
 	...pomeloToolSpecs.find(spec => spec.name === 'list_my_tasks')!,
 	name: 'search_tasks'
 });
+// Keep legacy input validation, but advertise only configured retrieval modes to both clients.
+const advertisedSchema = ({ name, schema }: Pick<PomeloToolSpec, 'name' | 'schema'>) =>
+	name === 'search_messages' && !vectorsEnabled()
+		? searchMessagesSchema.omit({ semantic: true })
+		: schema;
+
 export const pomeloToolDefinitions: PomeloToolDefinition[] = pomeloToolSpecs.map(
 	({ name, description, kind, schema, output }) => ({
 		name,
 		description,
 		kind,
-		inputSchema: z.toJSONSchema(schema, { io: 'input' }),
+		inputSchema: z.toJSONSchema(advertisedSchema({ name, schema }), { io: 'input' }),
 		outputSchema: z.toJSONSchema(output)
 	})
 );
@@ -834,7 +807,7 @@ export const executePomeloTool = async (
 
 export const buildPomeloChatTools = (
 	context: PomeloToolContext,
-	options: { exclude?: string[] } = {}
+	options: { exclude?: string[]; onDirectory?: (rooms: string[]) => void } = {}
 ) =>
 	pomeloToolSpecs
 		.filter(
@@ -851,6 +824,19 @@ export const buildPomeloChatTools = (
 							name: spec.name,
 							args: args as Record<string, unknown>
 						});
+						if (spec.name === 'find_conversations' && Array.isArray(result.conversations)) {
+							const rooms = result.conversations.map(row => row.room);
+							options.onDirectory?.(rooms);
+							if (rooms.length > 1 && rooms.length <= 5)
+								return JSON.stringify({
+									...result,
+									recentMessages: {
+										usage:
+											'若要查本页全部会话的近期内容，直接用下列参数一次读取原文，不加 query 或日期。仅查部分会话时请缩小范围。',
+										search_messages: { rooms }
+									}
+								});
+						}
 						return JSON.stringify(result);
 					} catch (error) {
 						return JSON.stringify(toolErrorResult(error));
@@ -859,7 +845,7 @@ export const buildPomeloChatTools = (
 				{
 					name: spec.name,
 					description: spec.description,
-					schema: spec.schema
+					schema: advertisedSchema(spec)
 				}
 			)
 		);

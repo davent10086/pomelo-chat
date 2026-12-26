@@ -144,7 +144,7 @@ test('message confirmation rechecks membership after a reviewed recipient loses 
 	const { api, a, b } = await setup();
 	const marker = `revoked_assistant_${Date.now()}`;
 	const headers = { Authorization: `Bearer ${a.token}` };
-	let db: { execute: (sql: string, bindings: number[]) => Promise<unknown>; end: () => Promise<void> } | undefined;
+	let db: { connect: () => Promise<void>; query: (sql: string, bindings: number[]) => Promise<unknown>; end: () => Promise<void> } | undefined;
 	try {
 		expect((await api.post('group/create_group', { headers, data: {
 			name: marker, avatar: '', announcement: '', members: [{ user_id: b.info.id, username: b.username }]
@@ -164,8 +164,9 @@ test('message confirmation rechecks membership after a reviewed recipient loses 
 		const databaseUrl = process.env.DATABASE_URL_TEST!;
 		if (!decodeURIComponent(new URL(databaseUrl).pathname).includes('test')) throw new Error('Refusing non-test database');
 		const require = createRequire(path.resolve('server/package.json'));
-		db = await require('mysql2/promise').createConnection(databaseUrl);
-		await db!.execute('DELETE FROM group_members WHERE group_id = ? AND user_id = ?', [groupId, a.info.id]);
+		db = new (require('pg').Client)({connectionString:databaseUrl});
+		await db!.connect();
+		await db!.query('DELETE FROM group_members WHERE group_id = $1 AND user_id = $2', [groupId, a.info.id]);
 		const confirm = await api.post('assistant/actions/confirm', { headers, data: { confirmationId: action.confirmationId } });
 		expect(confirm.ok()).toBeFalsy();
 		const search = await api.get('message/search', {

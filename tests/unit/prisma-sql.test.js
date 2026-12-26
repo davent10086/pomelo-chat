@@ -15,7 +15,7 @@ test('raw SQL keeps hostile values bound, including lists, bulk rows and SET obj
   assert.equal(bulk.sql, 'INSERT INTO sample (id,name) VALUES (?,?),(?,?)');
   assert.deepEqual(bulk.values, [1, hostile, 2, 'safe']);
   const update = bindSql('UPDATE user SET ? WHERE id=?', [{ name: hostile, avatar: undefined }, 1]);
-  assert.equal(update.sql, 'UPDATE user SET `name` = ?,`avatar` = ? WHERE id=?');
+  assert.equal(update.sql, 'UPDATE user SET "name" = ?,"avatar" = ? WHERE id=?');
   assert.deepEqual(update.values, [hostile, null, 1]);
 });
 
@@ -36,7 +36,7 @@ test('BIGINT normalization preserves API numbers and rejects precision loss', ()
 
 test('Prisma errors preserve duplicate/deadlock contracts without logging call arguments', () => {
   const failure = (code, meta) => new Prisma.PrismaClientKnownRequestError('password-hash-must-not-be-logged', { code, meta, clientVersion: '7.6.0' });
-  const duplicate = databaseError(failure('P2010', { driverAdapterError: { cause: { originalCode: '1062', constraint: { index: 'uniq_message_client' } } } }));
+  const duplicate = databaseError(failure('P2010', { driverAdapterError: { cause: { originalCode: '23505', constraint: { index: 'uniq_message_client' } } } }));
   assert.equal(duplicate.code, 'ER_DUP_ENTRY'); assert.match(duplicate.message, /uniq_message_client/);
   assert.doesNotMatch(duplicate.message, /password/);
   assert.equal(databaseError(failure('P2034', {})).code, 'ER_LOCK_DEADLOCK');

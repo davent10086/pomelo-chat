@@ -74,7 +74,7 @@ test('HTTP mapping preserves false and zero and distinguishes upstream failures'
 
 test('migration test refuses non-test database before any child can mutate it', () => {
   const result = spawnSync(process.execPath, [path.resolve(__dirname, '../../server/scripts/test-db-migrations.js')], {
-    encoding: 'utf8', env: { ...process.env, NODE_ENV: 'development', DATABASE_URL_TEST: 'mysql://invalid:invalid@127.0.0.1:1/production', TEST_DATABASE_URL: '' }, timeout: 5000
+    encoding: 'utf8', env: { ...process.env, NODE_ENV: 'development', DATABASE_URL_TEST: 'postgresql://invalid:invalid@127.0.0.1:1/production', TEST_DATABASE_URL: '' }, timeout: 5000
   });
   assert.notEqual(result.status, 0); assert.match(result.stderr, /explicit test database/);
   assert.doesNotMatch(result.stderr, /ECONNREFUSED|Access denied/);

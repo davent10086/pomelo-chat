@@ -4,12 +4,11 @@ import { boundedInteger } from '../../shared/validation';
 
 export const API_BASE = (
 	process.env.AI_BASE_URL ||
-	process.env.DEEPSEEK_BASE_URL ||
 	'https://dashscope.aliyuncs.com/compatible-mode/v1'
 ).replace(/\/v1\/?$/, '');
 export const API_KEY =
-	process.env.AI_API_KEY || process.env.DASHSCOPE_API_KEY || process.env.DEEPSEEK_API_KEY || '';
-export const MODEL = process.env.AI_MODEL || process.env.DEEPSEEK_MODEL || 'qwen4-max';
+	process.env.AI_API_KEY || process.env.DASHSCOPE_API_KEY || '';
+export const MODEL = process.env.AI_MODEL || 'qwen4-max';
 // Keep interactive responses within the shared latency and output budgets.
 export const MODEL_OPTIONS = MODEL === 'qwen4-max' ? { enable_thinking: false } : {};
 export const UPSTREAM_TIMEOUT_MS = 30000;

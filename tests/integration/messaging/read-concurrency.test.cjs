@@ -22,7 +22,7 @@ test('independent group readers and sends progress while another reader holds it
     const suffix = randomUUID();
     const users = [];
     for (let index = 0; index < 2; index++) {
-      const user = await Query('INSERT INTO user (username, password, phone) VALUES (?, ?, ?)', [`read-${suffix}-${index}`, 'unused', `1390000000${index}`]);
+      const user = await Query('INSERT INTO \"user\" (username, password, phone) VALUES (?, ?, ?)', [`read-${suffix}-${index}`, 'unused', `1390000000${index}`]);
       users.push(user.insertId);
     }
     const room = `read-concurrency-${suffix}`;

@@ -29,10 +29,17 @@ const suggested = { content: '文本总结', todos: [{ title: '不要保存这�
 const originalLoad = Module._load;
 Module._load = function (request, parent, isMain) {
 	if (request === 'langchain') return {
-		tool: () => ({}),
+		createMiddleware: config => config,
+		tool: (invoke, config) => ({ ...config, invoke }),
 		createAgent: config => { modelConfigs.push(config); return ({
 			invoke: async () => ({ structuredResponse: suggested }),
-			streamEvents: async () => ({
+			streamEvents: async ({ messages }) => {
+				if (JSON.parse(messages[0].content).input === '准备消息草稿并打招呼') {
+					await config.tools.find(t=>t.name==='declare_scope').invoke({chat:'none',outputs:['draftMessage']});
+					const active = config.middleware[0].wrapModelCall(config, req=>req.tools);
+					await active.find(t => t.name === 'prepare_response').invoke({ draftMessage: '你好' });
+				}
+				return ({
 				messages: (async function* () {
 					yield { text: (async function* () { yield '你好'; yield '，世界'; })() };
 					yield { text: (async function* () { yield '最终答案'; })() };
@@ -41,7 +48,7 @@ Module._load = function (request, parent, isMain) {
 					yield { name: 'get_recent_messages', callId: 'call-1', status: Promise.resolve('finished'), output: Promise.resolve({ messages: [] }) };
 				})(),
 				output: Promise.resolve({ messages: [new AIMessage('最终答案')] })
-			})
+			}); }
 		}); }
 	};
 	if (request === '@langchain/openai') return {
@@ -85,8 +92,8 @@ agentStream({ user: { id: 1 }, body: { input: '准备消息草稿并打招呼', 
 		assert.ok(output.indexOf('event: delta') < output.indexOf('"content":"最终答案"'));
 		assert.match(output, /data: \[DONE\]/);
 		assert.equal(response.writableEnded, true);
-		assert.equal(metadataExtractions, 1, 'normal streaming chat retains metadata extraction');
-		assert.match(output, /"type":"agent_started","agent":"metadata".*"type":"agent_completed","agent":"metadata"/s);
+		assert.equal(metadataExtractions, 0, 'streaming uses the model tool without a second extraction');
+		assert.match(output, /"draftMessage":"你好"/);
 		textOnly = true;
 		const { agentChat } = require("../../../server/src/modules/assistant/agent-application");
 		const result = await agentChat({ id: 1 }, { input: '总结', context: { readOnly: true } });
@@ -103,10 +110,10 @@ agentStream({ user: { id: 1 }, body: { input: '准备消息草稿并打招呼', 
 		assert.match(readonlyChunks.join(''), /"actions":\[\]/);
 		assert.match(readonlyChunks.join(''), /data: \[DONE\]/);
 		assert.deepEqual(modelConfigs.slice(1).map(config => config.tools), [[], []]);
-		assert.equal(externalToolLoads, 1);
+		assert.equal(externalToolLoads, 0);
 		assert.equal(actionProposals, 0);
 		assert.equal(memoryReads, 0);
-		assert.equal(metadataExtractions, 1, 'read-only streaming makes no extra metadata request');
+		assert.equal(metadataExtractions, 0, 'read-only streaming makes no extra metadata request');
 		assert.equal(modelOptions[0].temperature, 0.3);
         assert.equal(modelOptions[0].model, 'qwen-plus');
         assert.equal(modelOptions[0].apiKey, 'test-key');
@@ -121,10 +128,10 @@ agentStream({ user: { id: 1 }, body: { input: '准备消息草稿并打招呼', 
         suggested.todos = []; delete suggested.memorySuggestion;
         const longReply = await agentChat({ id: 1 }, { input: 'x'.repeat(1000), context: { memoryEnabled: true } });
         assert.equal(longReply.code, 200);
-        assert.equal(memoryQueries.at(-1).length, 120, 'preload must respect the memory query contract');
+        assert.equal(memoryQueries.length, 0, 'no implicit recall');
         const plain = new EventEmitter(); plain.setHeader = () => {}; plain.flushHeaders = () => {}; plain.write = () => {}; plain.end = () => { plain.writableEnded = true; };
         await agentStream({ user: { id: 1 }, body: { input: '你好', context: { memoryEnabled: false } } }, plain);
-        assert.equal(metadataExtractions, 1, 'ordinary conversation must not issue a second metadata model request');
+        assert.equal(metadataExtractions, 0, 'ordinary conversation must not issue a second metadata model request');
         assert.equal(modelOptions[0].maxTokens, 4096, 'every model invocation has an output budget');
         console.log('[agent-stream-test] all assertions passed');
 		process.exit(0);

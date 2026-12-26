@@ -1,4 +1,3 @@
-import { planReview, type Selection } from './reviewScope';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { updateActivity } from '@/components/AssistantActivity';
 import {
@@ -40,7 +39,6 @@ export function useAssistantSession(
 	const [agentStreaming, setAgentStreaming] = useState(false);
 	const activeAgentStream = useRef<string>();
 	const streamAbort = useRef<AbortController>();
-	const previousReview = useRef<Selection>();
 	const { aiHistory, appendAiHistory, setAiHistory, generateReply } = useAiAssistant(user);
 
 	const [messages, setMessages] = useState<IMessageItem[]>([]);
@@ -145,26 +143,20 @@ export function useAssistantSession(
 		};
 		setMessages(prev => [...prev, { ...aiMsg, assistantActivity: [] }]);
 		try {
-			const previous = previousReview.current;
-			const plan = planReview(String(message.content), previous);
-			previousReview.current = undefined;
 			const reply = await generateReply(String(message.content), contextMessages, {
 				reference: agentResult?.selected || {
 					receiverId: agentResult?.resolvedTarget?.receiverId,
 					type: agentResult?.resolvedTarget?.type,
 					suggestions: agentResult?.replySuggestions,
 					draft: agentResult?.draftMessage,
-					room:
-						agentResult?.resolvedTarget?.room ||
-						(previous?.rooms.length === 1 ? previous.rooms[0].room : undefined)
+					room: agentResult?.resolvedTarget?.room
 				},
-				review: plan ? { plan, previous } : undefined,
 				throwOnError: true,
 				signal: streamAbort.current.signal,
 				room: curChatInfo!.room,
 				currentChatType: 'assistant',
 				currentReceiverId: curChatInfo!.receiver_id,
-				recentMessages: [...messages, userMsg],
+				recentMessages: messages,
 				memoryEnabled,
 				onDelta: text => {
 					if (activeAgentStream.current !== streamId) return;
@@ -189,7 +181,6 @@ export function useAssistantSession(
 				}
 			});
 			if (activeAgentStream.current !== streamId) return;
-			previousReview.current = reply.selection;
 			const replyText = reply.text;
 			if (activeAgentStream.current === streamId) {
 				setAgentResult(reply);
@@ -232,7 +223,6 @@ export function useAssistantSession(
 	};
 
 	const leave = useCallback(() => {
-		previousReview.current = undefined;
 		request.invalidate();
 		resetTasks();
 		resetMemory();

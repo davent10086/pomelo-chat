@@ -58,7 +58,7 @@ const ensureMessage = async (
 ) => {
 	const duplicate = await queryUser<IdRow[]>(query, 'SELECT id FROM message WHERE sender_id = ? AND client_msg_id = ? LIMIT 1', [senderId, clientMsgId]);
 	if (duplicate.length) return;
-	await queryUser(query, 'INSERT IGNORE INTO conversation (room, type, target_id) VALUES (?, ?, ?)', [room, type, targetId]);
+	await queryUser(query, 'INSERT INTO conversation (room, type, target_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING', [room, type, targetId]);
 	const conversation = (await queryUser<ConversationRow[]>(query, 'SELECT id, last_seq FROM conversation WHERE room = ? FOR UPDATE', [room]))[0];
 	const nextSeq = Number(conversation.last_seq || 0) + 1;
 	await queryUser(query, 'UPDATE conversation SET last_seq = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [nextSeq, conversation.id]);
@@ -68,7 +68,7 @@ const ensureMessage = async (
 		[conversation.id, clientMsgId, nextSeq, senderId, targetId, content, room, type]
 	);
 	await queryUser(query, 'UPDATE conversation SET last_message_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [inserted.insertId, conversation.id]);
-	await queryUser(query, 'INSERT INTO message_statistics (room, total) VALUES (?, 1) ON DUPLICATE KEY UPDATE total = total + 1', [room]);
+	await queryUser(query, 'INSERT INTO message_statistics (room, total) VALUES (?, 1) ON CONFLICT(room) DO UPDATE SET total=message_statistics.total+1', [room]);
 };
 
 const main = async () => {
@@ -78,12 +78,12 @@ const main = async () => {
 	await withTransaction(async query => {
 		for (const user of USERS) {
 			await queryUser(query,
-				`INSERT INTO user (username, password, phone, avatar, name, salt, signature)
-				 VALUES (?, ?, ?, ?, ?, '', ?) ON DUPLICATE KEY UPDATE avatar = VALUES(avatar), name = VALUES(name), signature = VALUES(signature)`,
+				`INSERT INTO "user" (username, password, phone, avatar, name, salt, signature)
+				 VALUES (?, ?, ?, ?, ?, '', ?) ON CONFLICT(username) DO UPDATE SET avatar=EXCLUDED.avatar,name=EXCLUDED.name,signature=EXCLUDED.signature`,
 				[user.username, password, user.phone, user.avatar, user.name, '喜欢番剧、手办和夏日祭。']
 			);
 		}
-		const users = await queryUser<UserRow[]>(query, `SELECT id, username, name, avatar FROM user WHERE username IN (${USERS.map(() => '?').join(', ')})`, USERS.map(item => item.username));
+		const users = await queryUser<UserRow[]>(query, `SELECT id, username, name, avatar FROM "user" WHERE username IN (${USERS.map(() => '?').join(', ')})`, USERS.map(item => item.username));
 		const byName = new Map(users.map(item => [item.username, item]));
 		const hikari = byName.get('bocchi_hitori')!;
 		const rin = byName.get('bocchi_nijika')!;
@@ -105,7 +105,7 @@ const main = async () => {
 		}
 		const groupId = groups[0].id;
 		for (const member of [hikari, rin, mio, sora]) {
-			await queryUser(query, 'INSERT IGNORE INTO group_members (group_id, user_id, nickname) VALUES (?, ?, ?)', [groupId, member.id, member.name]);
+			await queryUser(query, 'INSERT INTO group_members (group_id, user_id, nickname) VALUES (?, ?, ?) ON CONFLICT DO NOTHING', [groupId, member.id, member.name]);
 		}
 		await ensureMessage(query, groupRoom, 'group', groupId, mio.id, '本周新番投票：魔法少女、机甲远征，还是校园乐队？', 'anime-demo-group-1');
 		await ensureMessage(query, groupRoom, 'group', groupId, sora.id, '我投校园乐队！OP 的吉他前奏太上头了。', 'anime-demo-group-2');

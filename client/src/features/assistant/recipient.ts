@@ -16,54 +16,48 @@ export type Reference = {
 	type?: Recipient['type'];
 };
 
+const ordinalIndex = (value: string) =>
+	'一二三四五'.indexOf(value) >= 0 ? '一二三四五'.indexOf(value) : Number(value) - 1;
+
 export function selectSuggestion(text: string, ref?: Reference) {
 	const match = text
 		.trim()
 		.match(
-			/^(?:就用|选|选择|用)(?:刚才的?|上面的?)?第([一二三四五1-5])(?:条|个|种)(?:建议|回复|方案)?[。！!]?$/u
+			/^(?:就用|选|选择|用)(?:刚才的?|上面的?)?第([一二三四五1-5])(?:条|个|种)(?:建议|回复|方案)?[。！!]?$/
 		);
 	if (!match) return;
-	const index = Number(match[1]) || '零一二三四五'.indexOf(match[1]);
-	const draft = ref?.suggestions?.[index - 1];
+	const index = ordinalIndex(match[1]);
+	const draft = ref?.suggestions?.[index];
 	if (!draft) return { text: '上一轮没有对应的回复，请重新指定内容。' };
-	return { text: '已选中第' + index + '条，尚未发送。\n' + draft, selected: { ...ref, draft } };
+	return {
+		text: '已选中第' + (index + 1) + '条，尚未发送。\n' + draft,
+		selected: { ...ref, draft }
+	};
 }
 
 export function recipientIntent(input: string, reference?: Reference) {
-	const text = input.trim();
-	if (/不要|无需|不用|别发|独立提问/.test(text)) return;
-	if (
-		reference?.draft &&
-		reference.room &&
-		/^(再短|简短一点|换个说法|改成|语气|再委婉|再正式|更正式|再客气)/.test(text)
-	)
-		return { name: '对方', edit: true };
-	const ordinal = text.match(
-		/^(?:请|帮我|请帮我)?(?:把|将|就用|用)?(?:刚才的?|上面的?)?第([一二三四五1-5])(?:条|个|种)(?:建议|回复|方案)?(?:发给|发送给|回复给|回给)([^，。！!？?]{1,36})[。！!]?$/
-	);
-	if (ordinal)
-		return {
-			name: ordinal[2].trim(),
-			index:
-				'一二三四五'.indexOf(ordinal[1]) >= 0
-					? '一二三四五'.indexOf(ordinal[1])
-					: Number(ordinal[1]) - 1
-		};
-	if (reference?.room && /^(?:请|帮我)?回复(?:他|她|对方)[，,：: ]/.test(text))
-		return { name: text.match(/回复(他|她|对方)/)![1] };
-	const named =
-		text.match(
-			/^(?:请|麻烦)?(?:你)?(?:帮我|替我|给我)?(?:发给|发送给|回复给|回复|告诉)([^，,：:。\s！?？]{1,32})[，,：:\s](.+)$/s
-		) ||
-		text.match(
-			/^(?:请)?(?:帮我|替我)?给([^，,：:。\s]{1,32}?)(?:发消息|发一条消息|发个消息|回消息|回复)[，,：:\s]*(.+)$/s
-		);
-	if (named && !/^(他|她|对方|一下|一下对方|这个群|当前会话)$/.test(named[1]))
-		return { name: named[1] };
+	const text = input.trim().replace(/^(?:请|麻烦)?(?:帮我|替我|给我)?/, '');
+	if (/不要|无需|不用|别发|不需要|禁止|独立提问|独立对话/.test(text)) return;
+	// Keep a selected suggestion or draft verbatim when the user explicitly forwards it.
 	const forward = text.match(
-		/^(?:把|将)?(?:刚才的?|上面的?)?(?:草稿|这条|这段话|那个|那条|选中的那条|选中的回复)?(?:发给|发送给)([^，。！!？?]{1,36})[。！!]?$/
+		/^(?:把|将|就用|用)?(?:刚才的?|上面的?)?(?:第([一二三四五1-5])(?:条|个|种)(?:建议|回复|方案)?|草稿|这条|这段话|那个|那条|选中的那条|选中的回复)?(?:发给|发送给|回复给|回给)([^，,。！!？?：:\s]{1,36})[。！!]?$/
 	);
-	if (forward) return { name: forward[1].trim(), useDraft: true };
+	if (forward)
+		return forward[1]
+			? { name: forward[2], index: ordinalIndex(forward[1]) }
+			: { name: forward[2], useDraft: true };
+
+	const direct = text.match(
+		/^(?:发给|发送给|回复给|回复|告诉)([^，,：:。\s！?？]{1,32})[，,：:\s]+.+$/s
+	);
+	const name =
+		direct?.[1] ??
+		text.match(
+			/^给([^，,：:。\s]{1,32}?)(?:发消息|发一条消息|发个消息|回消息|回复)[，,：:\s]*.+$/s
+		)?.[1];
+	if (!name || ['一下', '一下对方', '这个群', '当前会话'].includes(name)) return;
+	if (['他', '她', '对方'].includes(name) && !reference?.room) return;
+	return { name };
 }
 
 export async function resolveRecipient(

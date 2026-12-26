@@ -5,13 +5,13 @@
 | 命令 | 范围 | 外部依赖 |
 | --- | --- | --- |
 | `pnpm test:unit` | `tests/unit/**/*.test.{js,cjs,mjs}`，禁止网络连接 | 无 |
-| `pnpm test:integration` | `tests/integration`，HTTP、WebSocket、事务、故障恢复 | MySQL、Redis |
-| `pnpm test:e2e` | `tests/e2e/**/*.e2e.spec.ts`，浏览器关键流程 | MySQL、Redis、Chromium |
+| `pnpm test:integration` | `tests/integration`，HTTP、WebSocket、事务、故障恢复 | PostgreSQL、Redis |
+| `pnpm test:e2e` | `tests/e2e/**/*.e2e.spec.ts`，浏览器关键流程 | PostgreSQL、Redis、Chromium |
 | `pnpm test:checks` | lint、前后端类型、Prisma schema、`tests/checks` 静态约束 | 无运行中服务 |
 | `pnpm test:ci` | checks → build → unit → integration → e2e | 同上 |
-| `pnpm test:security` | 三层中带 `security` 标签的用例 | MySQL、Redis、Chromium |
+| `pnpm test:security` | 三层中带 `security` 标签的用例 | PostgreSQL、Redis、Chromium |
 | `pnpm test:coverage` | 单元测试的 Node 覆盖率 | 无 |
-| `pnpm test:qa` | 保留的综合协议与业务冒烟 | MySQL、Redis |
+| `pnpm test:qa` | 保留的综合协议与业务冒烟 | PostgreSQL、Redis |
 | `pnpm test:list` | 展示发现的用例与标签，不执行 | 无 |
 
 `pnpm test` 等同单元测试；`test:all` 等同 `test:ci`。`test:full:server` 包含 checks、build、unit、integration；`test:full:browser` 等同 e2e。`test:database`、`test:api` 是集成层目录过滤。旧 `server/scripts/test-*.js` 及 `run-isolated-tests.js` 仅保留兼容转发。
@@ -23,7 +23,7 @@
 ```powershell
 pnpm install --frozen-lockfile
 pnpm exec playwright install chromium
-$env:DATABASE_URL_TEST='mysql://test_admin:password@127.0.0.1:3306/pomelo_chat_test'
+$env:DATABASE_URL_TEST='postgresql://test_admin:password@127.0.0.1:5432/pomelo_chat_test'
 $env:REDIS_URL_TEST='redis://127.0.0.1:6379/15'
 pnpm test:ci
 ```

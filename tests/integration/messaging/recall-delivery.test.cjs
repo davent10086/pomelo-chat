@@ -18,7 +18,7 @@ test('legacy recalls migrate and competing workers isolate and retry failed deli
 	});
 	await initDatabase();
 	const { insertId: userId } = await Query(
-		'INSERT INTO user (username, password, phone) VALUES (?, ?, ?)',
+		'INSERT INTO \"user\" (username, password, phone) VALUES (?, ?, ?)',
 		['recall_worker', 'unused', 'recall_worker']
 	);
 	const room = 'recall-worker';
@@ -37,13 +37,13 @@ test('legacy recalls migrate and competing workers isolate and retry failed deli
 
 	const first = await insertMessage(1);
 	await Query('DELETE FROM schema_migrations WHERE id LIKE ?', ['recall_outbox_%']);
-	await Query(`ALTER TABLE message_recall_outbox DROP INDEX idx_recall_outbox_due,
+	await Query(`ALTER TABLE message_recall_outbox
 		DROP COLUMN claim_token, DROP COLUMN lease_until, DROP COLUMN attempts, DROP COLUMN next_attempt_at`);
 	await withTransaction(query => retractMessage(first, query));
 	await initDatabase();
 
 	assert.equal(await claimNextRecall('expired-worker', 60), first, 'queued legacy recall survives migration');
-	await Query('UPDATE message_recall_outbox SET lease_until = DATE_SUB(NOW(), INTERVAL 1 SECOND) WHERE message_id = ?', [first]);
+	await Query('UPDATE message_recall_outbox SET lease_until = NOW() - make_interval(secs=>1) WHERE message_id = ?', [first]);
 	assert.equal((await renewRecallLease(first, 'expired-worker', 60)).affectedRows, 0);
 	assert.equal((await completeRecall(first, 'expired-worker')).affectedRows, 0);
 

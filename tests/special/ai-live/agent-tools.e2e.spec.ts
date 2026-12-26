@@ -153,14 +153,10 @@ test("live agent chooses tools, verifies two rooms and previews changes without 
       "请帮我给对方起草一条简短的中文回复，礼貌确认展示架的采购数量，不要真的发送。",
       room,
     );
-    const freePreview = free.actions.find(
-      (x: { type: string; requiresConfirmation?: boolean }) =>
-        x.type === "send_message",
-    );
-    expect.soft(freePreview?.payload.content).toMatch(/47|四十七/);
-    expect
-      .soft(freePreview?.payload.content)
-      .not.toMatch(/The user|I need to|Let me/i);
+    expect.soft(free.draftMessage).toMatch(/47|四十七/);
+    expect.soft(free.draftMessage).not.toMatch(/The user|I need to|Let me/i);
+    expect.soft(free.actions.filter((x: { type: string; requiresConfirmation?: boolean }) =>
+      x.type === "send_message" || x.requiresConfirmation)).toHaveLength(0);
     expect.soft(free.metadata).toBe(false);
     expect.soft(free.content).not.toMatch(/The user|I need to|Let me/i);
     const pending = await ask(

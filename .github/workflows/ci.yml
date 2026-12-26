@@ -26,14 +26,14 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     services:
-      mysql:
-        image: mysql:8.4
+      postgres:
+        image: pgvector/pgvector:pg18
         env:
-          MYSQL_ROOT_PASSWORD: root
-          MYSQL_DATABASE: pomelo_chat_test
-        ports: ['3306:3306']
+          POSTGRES_PASSWORD: root
+          POSTGRES_DB: pomelo_chat_test
+        ports: ['5432:5432']
         options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot"
+          --health-cmd="pg_isready -U postgres"
           --health-interval=10s --health-timeout=5s --health-retries=10
       redis:
         image: redis:7-alpine
@@ -42,7 +42,7 @@ jobs:
           --health-cmd="redis-cli ping"
           --health-interval=10s --health-timeout=5s --health-retries=10
     env:
-      DATABASE_URL_TEST: mysql://root:root@127.0.0.1:3306/pomelo_chat_test
+      DATABASE_URL_TEST: postgresql://postgres:root@127.0.0.1:5432/pomelo_chat_test
       REDIS_URL_TEST: redis://127.0.0.1:6379/15
       JWT_SECRET: ci-test-secret-not-for-production
     steps:

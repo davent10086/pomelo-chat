@@ -1,14 +1,13 @@
 services:
-  mysql:
-    image: mysql:8.4
+  postgres:
+    image: pgvector/pgvector:pg18
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD}
-      MYSQL_DATABASE: pomelo_chat
-      MYSQL_USER: pomelo
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD}
-    volumes: [mysql_data:/var/lib/mysql]
+      POSTGRES_DB: pomelo_chat
+      POSTGRES_USER: pomelo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes: [postgres_data:/var/lib/postgresql]
     healthcheck:
-      test: [CMD-SHELL, 'MYSQL_PWD="$$MYSQL_ROOT_PASSWORD" mysqladmin ping -h 127.0.0.1 -uroot']
+      test: [CMD-SHELL, 'pg_isready -U pomelo -d pomelo_chat']
       interval: 5s
       retries: 30
     restart: unless-stopped
@@ -25,15 +24,18 @@ services:
     build: {context: ., target: server}
     environment:
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
-      DB_HOST: mysql
+      AI_VECTOR_SEARCH: ${AI_VECTOR_SEARCH:-false}
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-qwen4-max}
+      DB_HOST: postgres
       DB_USER: pomelo
-      DB_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
       DB_NAME: pomelo_chat
       REDIS_URL: redis://redis:6379
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
       TRUST_PROXY: uniquelocal
     depends_on:
-      mysql: {condition: service_healthy}
+      postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
     volumes: [uploads:/data/uploads]
     restart: unless-stopped
@@ -44,6 +46,6 @@ services:
       server: {condition: service_healthy}
     restart: unless-stopped
 volumes:
-  mysql_data:
+  postgres_data:
   redis_data:
   uploads:

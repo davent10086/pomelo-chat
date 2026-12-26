@@ -15,7 +15,7 @@ const lines = [
   `- 内存：${format(manifest.hardware.totalGiB)} GiB；开始时可用 ${format(manifest.hardware.freeGiB)} GiB，机器还运行其他应用。`,
   `- 系统：${manifest.platform}（Windows 版本 ${manifest.hardware.windows?.os?.Version || '见清单'}）；Node ${manifest.node}。原始中文系统名称采集存在控制台编码差异，按版本号记录。`,
   `- 工作区磁盘：${manifest.hardware.windows?.workspaceDisk?.FriendlyName || '见 manifest.json'}。未单独测磁盘 IOPS。`,
-  `- 服务版本：MySQL ${functional?.versions?.mysql || '见分项报告'}，Redis ${functional?.versions?.redis || '见分项报告'}。Redis 版本较旧。`,
+  `- 服务版本：PostgreSQL ${functional?.versions?.postgresql || '见分项报告'}，Redis ${functional?.versions?.redis || '见分项报告'}。Redis 版本较旧。`,
   '- 所有连接为本地回环。两个实例为独立 Node.js 进程，共享本次创建的 MySQL 数据库、Redis 键前缀及上传目录。',
   '- 功能测试使用提高后的消息额度；压测保持 steady/default 消息保护。HTTP fixture 额度提高以便创建测试数据。',
   '- 压测串行执行，每种拓扑仅一次固定顺序试验；时延百分位只统计完成样本，拒绝、缺失及生成器丢弃另列。',

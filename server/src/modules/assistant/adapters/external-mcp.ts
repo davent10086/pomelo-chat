@@ -203,8 +203,8 @@ const auditMcpTool = (
 			payload.server || null,
 			payload.tool,
 			event,
-			payload.requiresConfirmation ? 1 : 0,
-			payload.confirmed ? 1 : 0,
+			Boolean(payload.requiresConfirmation),
+			Boolean(payload.confirmed),
 			payload.status || 'unknown',
 			payload.errorMessage ? payload.errorMessage.slice(0, 500) : null
 		])

@@ -4,6 +4,7 @@ import type { ChatType, HistoryMessageRow, UserId } from './contracts';
 
 export interface SearchOptions {
 	query?: string;
+	semantic?: { vector: string; model: string };
 	since?: string;
 	until?: string;
 	senderId?: number;
@@ -17,6 +18,7 @@ export interface SearchOptions {
 	limit?: number;
 }
 export interface SearchRow extends HistoryMessageRow {
+	relevance?: number;
 	sender_username: string;
 	sender_name: string;
 	type: ChatType;
@@ -80,17 +82,17 @@ export const searchRoomMessages = async (
 	}
 	if (options.mentionedMe) {
 		conditions.push(
-			"m.media_type='text' AND EXISTS (SELECT 1 FROM user me WHERE me.id=? AND (LOCATE(CONCAT('@',me.username),m.content)>0 OR LOCATE(CONCAT('@',NULLIF(me.name,'')),m.content)>0))"
+			`m.media_type='text' AND EXISTS (SELECT 1 FROM "user" me WHERE me.id=? AND (strpos(m.content,'@'||me.username)>0 OR strpos(m.content,'@'||NULLIF(me.name,''))>0))`
 		);
 		values.push(userId);
 	}
 	if (options.fileQuery) {
-		conditions.push("m.media_type <> 'text' AND m.file_name LIKE ? ESCAPE '!'");
+		conditions.push("m.media_type <> 'text' AND m.file_name ILIKE ? ESCAPE '!'");
 		values.push('%' + options.fileQuery.replace(/[!%_]/g, ch => '!' + ch) + '%');
 	}
 	const keyword = options.query?.trim();
-	if (keyword) {
-		conditions.push("m.media_type = 'text'", "m.content LIKE ? ESCAPE '!'");
+	if (keyword && !options.semantic) {
+		conditions.push("m.media_type = 'text'", "m.content ILIKE ? ESCAPE '!'");
 		values.push(`%${keyword.replace(/[!%_]/g, value => `!${value}`)}%`);
 	}
 	if (options.mediaType) {
@@ -101,16 +103,13 @@ export const searchRoomMessages = async (
 		conditions.push('m.sender_id = ?');
 		values.push(options.senderId);
 	}
-	// CURRENT_TIMESTAMP-backed DATETIME follows the DB session clock. Convert
-	// Shanghai date boundaries to that clock without applying functions to the index column.
-	const shanghaiBoundary =
-		'TIMESTAMPADD(SECOND, TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), NOW()) - 28800, ?)';
+	const shanghaiBoundary = "(?::timestamp AT TIME ZONE 'Asia/Shanghai')";
 	if (options.since) {
 		conditions.push(`m.created_at >= ${shanghaiBoundary}`);
 		values.push(`${options.since} 00:00:00`);
 	}
 	if (options.until) {
-		conditions.push(`m.created_at < DATE_ADD(${shanghaiBoundary}, INTERVAL 1 DAY)`);
+		conditions.push(`m.created_at < ${shanghaiBoundary} + INTERVAL '1 day'`);
 		values.push(`${options.until} 00:00:00`);
 	}
 	if (options.beforeId) {
@@ -122,7 +121,13 @@ export const searchRoomMessages = async (
 		values.push(options.afterId);
 	}
 	const limit = options.limit || 20;
-	const rows = await readModel.searchMessagesInRoom<SearchRow[]>([...values, limit + 1], {
+	const semantic = options.semantic;
+	const pattern = '%' + (keyword || '').replace(/[!%_]/g, c => '!' + c) + '%';
+	const params = semantic
+		? [pattern, semantic.vector, semantic.model, ...values, pattern, semantic.vector, limit + 1]
+		: [...values, limit + 1];
+	const rows = await readModel.searchMessagesInRoom<SearchRow[]>(params, {
+		semantic: !!semantic,
 		conditions,
 		options
 	});
@@ -188,11 +193,17 @@ export const messageContextById = async (
 	userId: UserId,
 	messageId: number,
 	before = 3,
-	after = 3
+	after = 3,
+	roomScope?: string | ReadonlySet<string>
 ) => {
 	const target = await readModel.findMessageContextTarget<SearchRow[]>([messageId]);
 	const row = target[0];
-	if (!row) return null;
+	if (
+		!row ||
+		(roomScope &&
+			(typeof roomScope === 'string' ? roomScope !== row.room : !roomScope.has(row.room)))
+	)
+		return null;
 	const result = await contextRoomMessages(userId, row.room, row.type, messageId, before, after);
 	return result ? { ...result, room: row.room } : null;
 };

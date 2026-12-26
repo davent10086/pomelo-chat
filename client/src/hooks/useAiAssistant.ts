@@ -1,12 +1,10 @@
-import { selectSuggestion } from '@/features/assistant/recipient';
 import {
+	selectSuggestion,
 	recipientIntent,
 	resolveRecipient,
 	type Reference,
 	type Recipient
 } from '@/features/assistant/recipient';
-import { reviewRequest } from '@/features/assistant/reviewRequest';
-import type { Plan, Selection } from '@/features/assistant/reviewScope';
 import { useCallback, useState } from 'react';
 
 import { IMessageItem } from '@/components/MessageShow/type';
@@ -103,7 +101,6 @@ export interface AgentResponse {
 }
 
 export interface AgentReplyResult extends AgentResponse {
-	selection?: Selection;
 	resolvedTarget?: Recipient;
 	selected?: Reference;
 	text: string;
@@ -111,11 +108,12 @@ export interface AgentReplyResult extends AgentResponse {
 
 interface GenerateReplyOptions {
 	reference?: Reference;
-	review?: { plan: Plan; current?: Selection['rooms'][number]; previous?: Selection };
+	recipient?: ReturnType<typeof recipientIntent> | null;
 	/** Desktop callers need to distinguish failure/cancellation from successful completion. */
 	throwOnError?: boolean;
 	signal?: AbortSignal;
 	room?: string;
+	availableRoom?: string;
 	currentChatType?: string;
 	currentReceiverId?: number;
 	recentMessages?: IMessageItem[];
@@ -161,20 +159,19 @@ export const useAiAssistant = (user: IUserInfo) => {
 			options: GenerateReplyOptions = {}
 		): Promise<AgentReplyResult> => {
 			const context = {
+				availableRoom: options.availableRoom,
 				currentChatType: options.currentChatType || 'assistant',
 				currentReceiverId: options.currentReceiverId,
 				recentMessagesText: buildContextText(options.recentMessages || history),
 				memoryEnabled: options.memoryEnabled !== false
 			};
 			try {
-				if (options.review) {
-					const { plan, current, previous } = options.review;
-					const result = await reviewRequest(userText, plan, options.signal, current, previous);
-					return { ...result, content: result.text, actions: [] };
-				}
 				const choice = selectSuggestion(userText, options.reference);
 				if (choice) return { ...choice, content: choice.text, actions: [] };
-				const intent = recipientIntent(userText, options.reference);
+				const intent =
+					options.recipient === undefined
+						? recipientIntent(userText, options.reference)
+						: options.recipient;
 				let resolvedTarget: Recipient | undefined;
 				if (intent) {
 					const resolved = await resolveRecipient(intent, options.reference, options.signal);
@@ -188,8 +185,13 @@ export const useAiAssistant = (user: IUserInfo) => {
 					context.currentChatType = resolvedTarget.type;
 					context.currentReceiverId = resolvedTarget.receiverId;
 					if (options.room !== resolvedTarget.room) context.recentMessagesText = '';
-					if (intent.edit && options.reference?.draft)
-						context.recentMessagesText = '上一轮待修改草稿（仅正文）：' + options.reference.draft;
+				}
+				if (
+					!intent &&
+					options.reference?.draft &&
+					(!options.room || options.room === options.reference.room)
+				) {
+					context.recentMessagesText += '\n上一轮草稿（仅供参考）：' + options.reference.draft;
 				}
 				const room = resolvedTarget?.room || options.room;
 				const agentData = options.onDelta

@@ -24,8 +24,8 @@ const configure = (name, names) => {
 	const invalidCases = [
 		['search_messages', { query: '' }], ['search_messages', { query: 'x', since: '2026-02-30' }], ['search_messages', { query: 'x', beforeId: -1 }],
 		['get_recent_messages', { limit: 81 }], ['get_recent_messages', { limit: 1.5 }],
-		['suggest_replies', { text: 'x', count: 1.5 }], ['search_memory', { limit: 0 }],
-		['search_contacts', { query: 'x'.repeat(121) }], ['extract_todos', { text: 'x'.repeat(20001) }]
+		['search_tasks', { limit: 1.5 }], ['search_memory', { limit: 0 }],
+		['search_contacts', { query: 'x'.repeat(121) }], ['search_tasks', { query: 'x'.repeat(101) }]
 	];
 	for (const [name, args] of invalidCases) {
 		const definition = pomeloToolDefinitions.find(item => item.name === name);
@@ -140,20 +140,25 @@ const configure = (name, names) => {
 	manager.connect = async config => ({ config, client: { listTools: async () => ({ tools: [], nextCursor: 'loop' }), close: async () => {} } });
 	configure('cycle', ['foo']);
 	assert.deepEqual(await manager.getTools(userId), []);
+	for (const name of ['extract_todos', 'suggest_replies']) {
+		assert.ok(!pomeloToolDefinitions.some(item => item.name === name));
+		await assert.rejects(call(name, {}), error => error.code === 'UNKNOWN_TOOL');
+	}
+	repository.searchOwnedMemories = async () => [];
 	const rateUser = userId + 1000000;
-	const results = await Promise.allSettled(Array.from({ length: 121 }, () => call('suggest_replies', { text: 'hello' }, rateUser)));
+	const results = await Promise.allSettled(Array.from({ length: 121 }, () => call('search_memory', {}, rateUser)));
 	assert.equal(results.filter(item => item.status === 'fulfilled').length, 120);
 	assert.equal(results.find(item => item.status === 'rejected').reason.code, 'RATE_LIMITED');
 	const rateBuilt = buildPomeloChatTools({ userId: rateUser }).find(item => item.name === 'search_tasks');
 	assert.equal(JSON.parse(await rateBuilt.invoke({})).error.code, 'RATE_LIMITED');
 	const { callAgentTool } = require("../../../server/src/modules/assistant/agent-application");
-	const http = await callAgentTool({ id: rateUser }, { name: 'suggest_replies', args: { text: 'hello' } });
+	const http = await callAgentTool({ id: rateUser }, { name: 'search_memory', args: {} });
 	assert.equal(http.code, 8001);
 	assert.equal(http.data.error.code, 'RATE_LIMITED');
 	assert.ok(await better_chat.ttl(`ai_tool_rate:${rateUser}`) > 0);
 	const originalEval = better_chat.eval;
 	better_chat.eval = async () => { throw new Error('offline'); };
-	try { await assert.rejects(call('suggest_replies', { text: 'hello' }), error => error.code === 'EXECUTION_FAILED'); }
+	try { await assert.rejects(call('search_memory', {}), error => error.code === 'EXECUTION_FAILED'); }
 	finally { better_chat.eval = originalEval; }
 	await manager.close();
 	await better_chat.del(`ai_tool_rate:${userId}`, `ai_tool_rate:${rateUser}`);

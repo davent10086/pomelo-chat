@@ -11,7 +11,7 @@ const md5 = bytes => createHash('md5').update(bytes).digest('hex');
 module.exports = async ({ Query, request, verify, chunk, token, actor, base }) => {
   const { better_chat } = require("../../../server/src/infrastructure/redis");
   const peerName = 'private_' + randomUUID().slice(0, 10);
-  const peer = await Query('INSERT INTO user(username,password,phone) VALUES (?,?,?)', [peerName, 'test-only', '13912345678']);
+  const peer = await Query('INSERT INTO \"user\"(username,password,phone) VALUES (?,?,?)', [peerName, 'test-only', '13912345678']);
   await Query('INSERT INTO friend_group(user_id,username,name) VALUES (?,?,?)', [peer.insertId, peerName, 'default']);
   assert.equal((await request('/friend/add_friend', { id: peer.insertId, username: peerName })).status, 200);
   const [friend] = await Query('SELECT id, room FROM friend WHERE owner_id=? AND user_id=?', [actor.id, peer.insertId]);

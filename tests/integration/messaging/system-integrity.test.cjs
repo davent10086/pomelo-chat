@@ -1,6 +1,6 @@
 // @tags security regression messaging
 const { serverRequire, serverRoot: testServerRoot, repoRoot: testRepoRoot } = require("../../helpers/paths.cjs");
-/* Behavioral integration tests against an explicitly isolated MySQL/Redis target. */
+/* Behavioral integration tests against an explicitly isolated PostgreSQL/Redis target. */
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const { once } = require('node:events');
@@ -156,7 +156,7 @@ const send = async (
 	);
 	assert.equal(phoneRace.filter(r => r.code === 200).length, 1);
 	const orphan = await Query(
-		'SELECT u.id FROM user u LEFT JOIN friend_group fg ON fg.user_id = u.id WHERE u.username LIKE ? AND fg.id IS NULL',
+		'SELECT u.id FROM \"user\" u LEFT JOIN friend_group fg ON fg.user_id = u.id WHERE u.username LIKE ? AND fg.id IS NULL',
 		['race_' + stamp + '%']
 	);
 	assert.equal(orphan.length, 0);
@@ -398,7 +398,7 @@ const send = async (
     assert.equal((await request(`/message/search?room=${group.room}&type=group&query=second`, undefined, b.token)).data.messages.length, 0, 'recalled content is no longer searchable');
     assert.equal((await request(`/message/search?room=${group.room}&type=group&query=newer`, undefined, b.token)).data.messages.length, 1);
     assert.equal((await request(`/message/search?room=${group.room}&type=group&query=second`, undefined, outsider.token)).status, 404);
-    await Query('UPDATE message SET created_at = TIMESTAMPADD(SECOND, TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), NOW()) - 28800, ?) WHERE id = ?', ['2026-10-01 23:59:59', literal.id]);
+    await Query('UPDATE message SET created_at = ?::timestamptz WHERE id = ?', ['2026-10-01 23:59:59+08', literal.id]);
     assert.equal((await searchGet({ query: '搜索字面', since: '2026-10-01', until: '2026-10-01' })).data.messages.length, 1);
     assert.equal((await searchGet({ query: '搜索字面', since: '2026-10-02' })).data.messages.length, 0);
 	const receiptsBefore = ca.frames.filter(frame => frame.name === 'read_receipt').length;
@@ -436,7 +436,7 @@ const send = async (
 	)[0];
 	await Query('UPDATE message SET room_seq = id');
 	await Query(
-		'UPDATE conversation_read cr JOIN conversation c ON c.id = cr.conversation_id SET cr.last_read_seq = ? WHERE c.room = ? AND cr.user_id = ?',
+		'UPDATE conversation_read cr SET last_read_seq = ? FROM conversation c WHERE c.id=cr.conversation_id AND c.room = ? AND cr.user_id = ?',
 		[readMessage.id, room, b.id]
 	);
 	await Query('DELETE FROM schema_migrations WHERE id = ?', ['system_integrity_v1']);
@@ -531,15 +531,10 @@ const send = async (
 		a.token
 	);
 	await eventually(() => fresh.ws.readyState === WebSocket.CLOSED);
-	const blocker = await new Promise((resolve, reject) =>
-		db.getConnection((err, connection) => (err ? reject(err) : resolve(connection)))
-	);
-	const blockedQuery = (sql, values) =>
-		new Promise((resolve, reject) =>
-			blocker.query(sql, values, (err, result) => (err ? reject(err) : resolve(result)))
-		);
-	await blockedQuery('START TRANSACTION');
-	await blockedQuery('SELECT id FROM conversation WHERE room = ? FOR UPDATE', [room]);
+	const blocker = await db.connect();
+	const blockedQuery = (sql,values) => blocker.query(sql,values);
+	await blockedQuery('BEGIN');
+	await blockedQuery('SELECT id FROM conversation WHERE room = $1 FOR UPDATE', [room]);
 	replacement.ws.send(
 		JSON.stringify({
 			content: 'revoked while DB lock held',
@@ -604,7 +599,7 @@ const send = async (
 	} finally { await probe.quit(); }
 	await verifyServerShutdown(outsider);
 	console.log(
-		'[system-integrity] real MySQL/Redis: attachment forgery, metadata repair, outbox recovery, idempotency, >80 catchup, read monotonicity, call lifecycle, replacement, session/room revocation and ordered Redis publish passed'
+		'[system-integrity] real PostgreSQL/Redis: attachment forgery, metadata repair, outbox recovery, idempotency, >80 catchup, read monotonicity, call lifecycle, replacement, session/room revocation and ordered Redis publish passed'
 	);
 })().then(
 	() => finish(0),

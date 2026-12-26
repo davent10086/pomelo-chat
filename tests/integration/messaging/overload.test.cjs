@@ -142,7 +142,7 @@ async function main() {
 	const nonce = randomUUID().slice(0, 8);
 	for (let i = 0; i < 2; i++) {
 		const username = `overload_${nonce}_${i}`;
-		const row = await Query('INSERT INTO user (username,password,phone,name) VALUES (?,?,?,?)', [
+		const row = await Query('INSERT INTO \"user\" (username,password,phone,name) VALUES (?,?,?,?)', [
 			username,
 			hash,
 			`${nonce}${i}`,
@@ -307,7 +307,7 @@ main()
 				fixtureUsers
 			]);
 			await Query('DELETE FROM friend_group WHERE user_id IN (?)', [fixtureUsers]);
-			await Query('DELETE FROM user WHERE id IN (?)', [fixtureUsers]);
+			await Query('DELETE FROM \"user\" WHERE id IN (?)', [fixtureUsers]);
 		}
 		const cleanup = better_chat.duplicate({ keyPrefix: '' });
 		try {

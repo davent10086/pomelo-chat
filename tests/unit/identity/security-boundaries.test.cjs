@@ -27,7 +27,7 @@ for (const [hash, extension] of [
 		revoked = [];
 	queryModule.Query = async (sql, values) => {
 		if (sql.startsWith('SELECT id, password')) return [{ id: 1, password: hash }];
-		if (sql.startsWith('UPDATE user SET password')) {
+		if (sql.startsWith('UPDATE "user" SET password')) {
 			mutations.push(values);
 			return { affectedRows: 1 };
 		}

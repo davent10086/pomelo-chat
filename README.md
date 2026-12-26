@@ -21,9 +21,9 @@ AI 草稿需要选择收件人、核对正文后确认发送；修改收件人�
 
 ## 技术结构
 
-前端使用 React 18、TypeScript、Vite 和 Ant Design；桌面端使用 Electron。后端是 Express / TypeScript 模块化单体，使用 MySQL、Prisma 和 Redis，通过 HTTP、WebSocket 和 SSE 与客户端通信。AI 使用 LangChain 和模型兼容接口，并支持受权限控制的 MCP 工具。
+前端使用 React 18、TypeScript、Vite 和 Ant Design；桌面端使用 Electron。后端是 Express / TypeScript 模块化单体，使用 PostgreSQL、Prisma 和 Redis，通过 HTTP、WebSocket 和 SSE 与客户端通信。AI 使用 LangChain 和模型兼容接口，并支持受权限控制的 MCP 工具。
 
-消息先持久化到 MySQL，再由 Outbox 后台投递；客户端按消息 ID 合并，并通过历史记录补齐断线期间的消息。待发送消息保存在 IndexedDB，重试沿用原消息标识。系统包含限流和过载保护，这些机制不代表消息永不失败或可无限重试。
+消息先持久化到 PostgreSQL，再由 Outbox 后台投递；客户端按消息 ID 合并，并通过历史记录补齐断线期间的消息。待发送消息保存在 IndexedDB，重试沿用原消息标识。系统包含限流和过载保护，这些机制不代表消息永不失败或可无限重试。
 
 ```text
 client/          网页、聊天状态和助手界面
@@ -38,7 +38,7 @@ deploy/          反向代理配置
 
 ## 本地运行
 
-准备 Node.js（20.19+ 的 20 系列、22.12+ 的 22 系列，或 24+）、pnpm 10、MySQL 8+ 和 Redis。先创建数据库，后端启动时执行表结构迁移，不自动创建数据库。
+准备 Node.js（20.19+ 的 20 系列、22.12+ 的 22 系列，或 24+）、pnpm 10、PostgreSQL 18 和 Redis。先创建数据库，后端启动时执行表结构迁移，不自动创建数据库。
 
 在项目根目录执行（PowerShell）：
 
@@ -99,15 +99,15 @@ pnpm build:desktop
 
 构建后运行 `pnpm --filter pomelo-chat-server serve`。生产环境需设置数据库连接、Redis、JWT 密钥及实际前端来源；完整配置见 [服务端环境变量示例](server/.env.example)。
 
-仓库提供 Docker 和 Nginx 配置。在仓库根 `.env` 设置 `MYSQL_ROOT_PASSWORD`、`MYSQL_PASSWORD`、`JWT_SECRET` 后执行：
+仓库提供 Docker 和 Nginx 配置。在仓库根 `.env` 设置 `POSTGRES_PASSWORD`、`JWT_SECRET` 后执行：
 
 ```powershell
 docker compose up --build -d
 ```
 
-网页入口为 `http://localhost:8080`。该 Compose 配置启动 MySQL、Redis、后端和网页，未包含 LiveKit，也未向后端传入 AI 或 LiveKit 环境变量；需要这些功能时应另行补充配置。互联网部署需配置 HTTPS/WSS、实际 `CORS_ORIGINS`，并仅在可信反向代理后设置 `TRUST_PROXY`。
+网页入口为 `http://localhost:8080`。Compose 启动 PostgreSQL、Redis、后端和网页，未包含 LiveKit。设置 `DASHSCOPE_API_KEY` 和 `AI_VECTOR_SEARCH=true` 可启用千问语义检索。详见[数据库迁移与向量索引](server/prisma/README.md)。互联网部署需配置 HTTPS/WSS、实际 `CORS_ORIGINS`，并仅在可信反向代理后设置 `TRUST_PROXY`。
 
-- `/api/chat/v1/health` 检查进程存活；`/api/chat/v1/ready` 检查 MySQL 和 Redis。
+- `/api/chat/v1/health` 检查进程存活；`/api/chat/v1/ready` 检查 PostgreSQL 和 Redis。
 - 附件默认保存在 `server/uploads`；`UPLOAD_ROOT` 相对路径以 `server` 为基准。多实例需共享附件目录。升级时应保留原目录配置。
 - 自托管 LiveKit 应保留 `livekit.yaml` 中的 `room.auto_create: false`，由后端鉴权后创建房间。
 - Prisma 用于查询与事务；表结构由现有迁移器维护，不要同时运行 Prisma Migrate 或 `db push`。见 [Prisma 说明](server/prisma/README.md)。
@@ -136,7 +136,7 @@ docker compose -f docker-compose.yml -f docker-compose.split.yml up -d --build
 
 - `gateway` 负责 HTTP、WebSocket、房间订阅和数据库迁移。Nginx 将 `/api/chat/v1/assistant/` 转发给 `assistant`，AI 相关环境变量应配置在该服务。
 - `worker` 消费消息和撤回 Outbox。新消息提交后通过 Redis 唤醒投递，漏收唤醒时仍有数据库轮询。请至少运行一个 worker，并分别监控各进程的健康状态与积压指标。
-- 所有角色共享 MySQL、Redis 和 JWT 配置。房间消息频道已改为按房间订阅，旧版和新版网关无法互收实时消息，升级时建议统一切换并让客户端重连。大群通知按 256 人分页查询，只向在线成员所在实例发送。
+- 所有角色共享 PostgreSQL、Redis 和 JWT 配置。房间消息频道已改为按房间订阅，旧版和新版网关无法互收实时消息，升级时建议统一切换并让客户端重连。大群通知按 256 人分页查询，只向在线成员所在实例发送。
 
 ## 消息恢复和上线检查
 

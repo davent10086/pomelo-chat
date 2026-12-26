@@ -1,11 +1,9 @@
 import { recipientIntent, type Reference } from './recipient';
-import { needsDiscovery, planReview, type Selection } from './reviewScope';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useAiAssistant, type AgentAction } from '@/hooks/useAiAssistant';
 import AssistantActivity, { updateActivity } from '@/components/AssistantActivity';
 import type { IMessageItem } from '@/components/MessageShow/type';
 import type { IUserInfo } from '@/utils/storage';
-import { needsConversation } from './context';
 import Proposal, { type ProposalHandle } from './Proposal';
 import type { IMessageListItem } from '@/components/ChatTool/type';
 import { RequestScope } from '@/utils/request-scope';
@@ -47,7 +45,6 @@ export default function AssistantWorkspace({
 	onInsert?: (value: string) => void;
 }) {
 	const reference = useRef<Reference>();
-	const previousReview = useRef<Selection>();
 	const { generateReply } = useAiAssistant(user);
 	const proposal = useRef<ProposalHandle>(null);
 	const previousRoom = useRef<string>();
@@ -69,7 +66,6 @@ export default function AssistantWorkspace({
 	useLayoutEffect(() => {
 		chain.current++;
 		reference.current = undefined;
-		previousReview.current = undefined;
 		history.current = [];
 		previousRoom.current = undefined;
 	}, [scope]);
@@ -120,28 +116,12 @@ export default function AssistantWorkspace({
 		const controller = new AbortController();
 		active.current = controller;
 		const requestChain = chain.current;
-		const previous = previousReview.current;
-		const plan = planReview(text, previous);
-		previousReview.current = undefined;
 		const intent = recipientIntent(text, reference.current);
 		const lastReference = reference.current;
 		reference.current = undefined;
-		const related =
-			!intent &&
-			!plan &&
-			!needsDiscovery(text) &&
-			needsConversation(text, !!chat && previousRoom.current === chat.room);
-		if (related && !chat) {
-			active.current = undefined;
-			setNotice('请先打开要讨论的聊天');
-			return;
-		}
-		const context = related && chat ? { ...chat } : null;
+		const context = !intent && chat ? { ...chat } : null;
 		const turns = previousRoom.current === context?.room ? history.current : [];
-		const target = context
-			? context.name + (context.type === 'private' ? ' · 私聊 ' : ' · 群聊 ') + context.receiverId
-			: undefined;
-		const source = intent?.name || plan?.label || context?.name || '独立对话';
+		const source = intent?.name || '按需引用';
 		const userId = crypto.randomUUID(),
 			replyId = crypto.randomUUID();
 		setBusy(true);
@@ -164,10 +144,9 @@ export default function AssistantWorkspace({
 		try {
 			const result = await generateReply(text, turns, {
 				reference: lastReference,
-				review: plan ? { plan, current: chat || undefined, previous } : undefined,
-				room: context?.room,
-				currentChatType: context?.type || 'assistant',
-				currentReceiverId: context?.receiverId,
+				recipient: intent ?? null,
+				availableRoom: context?.room,
+				currentChatType: 'assistant',
 				memoryEnabled: false,
 				throwOnError: true,
 				signal: controller.signal,
@@ -191,7 +170,7 @@ export default function AssistantWorkspace({
 				}
 			});
 			if (!live.current || controller.signal.aborted) return;
-			const destination = result.resolvedTarget || context;
+			const destination = result.resolvedTarget;
 			const actions =
 				result.actions?.filter(
 					action =>
@@ -225,7 +204,7 @@ export default function AssistantWorkspace({
 										' · ' +
 										(result.resolvedTarget.type === 'group' ? '群聊 ' : '私聊 ') +
 										result.resolvedTarget.receiverId
-									: target,
+									: undefined,
 								generation: requestChain
 							}
 						: message
@@ -234,18 +213,16 @@ export default function AssistantWorkspace({
 			if (draft) void loadRecipients();
 			if (requestChain === chain.current) {
 				previousRoom.current = context?.room;
-				previousReview.current = result.selection;
 				reference.current = result.selected || {
 					receiverId: destination?.receiverId,
 					type: destination?.type,
 					suggestions: result.replySuggestions,
 					draft: result.draftMessage,
-					room:
-						destination?.room ||
-						(result.selection?.rooms.length === 1 ? result.selection.rooms[0].room : undefined)
+					room: destination?.room
 				};
-				history.current =
-					plan || intent ? [] : [...turns, item(text, user.id), item(result.text, 0)].slice(-20);
+				history.current = intent
+					? []
+					: [...turns, item(text, user.id), item(result.text, 0)].slice(-20);
 			}
 			setInput(previous => (previous.trim() === text ? '' : previous));
 			completion.current?.();
@@ -274,22 +251,12 @@ export default function AssistantWorkspace({
 		if (expanded) field.current?.focus();
 	}, [expanded]);
 	const recipient = recipientIntent(input, reference.current);
-	const preview = planReview(input, previousReview.current);
-	const usingChat =
-		chat &&
-		!needsDiscovery(input) &&
-		needsConversation(input.trim(), previousRoom.current === chat.room);
+
 	return (
 		<div className="assistant-content">
 			<div className="assistant-context">
 				<span>{chat ? '当前：' + chat.name : '独立对话'}</span>
-				{recipient ? (
-					<small>核对收件人</small>
-				) : preview ? (
-					<small>{preview.label}</small>
-				) : (
-					chat && <small>{usingChat ? '本次使用聊天记录' : '按需引用'}</small>
-				)}
+				{recipient ? <small>核对收件人</small> : chat && <small>按需引用</small>}
 			</div>
 			<div
 				className={`assistant-messages ${!messages.length ? 'is-empty' : ''}`}

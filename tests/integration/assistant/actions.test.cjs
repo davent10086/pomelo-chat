@@ -21,7 +21,7 @@ queryModule.Query = async (sql, values = []) => {
 		rows.set(id, { id, userId, type, payload, selection: null, result: null, status: 'pending', expiresAt: new Date(expiry * 1000), leaseUntil: null });
 		return { affectedRows: 1 };
 	}
-	if (q.startsWith('select id, user_id as userid')) {
+	if (q.startsWith('select id, user_id as "userid"')) {
 		const row = rows.get(values[0]);
 		return row && row.userId === values[1] ? [{ ...row }] : [];
 	}
@@ -35,7 +35,7 @@ queryModule.Query = async (sql, values = []) => {
 		row.status = 'executing'; row.selection = values[0]; row.leaseUntil = new Date(Date.now() + 45000);
 		return { affectedRows: 1 };
 	}
-	if (q.includes('set lease_until = date_add')) {
+	if (q.includes('set lease_until = now() + make_interval')) {
 		const row = rows.get(values[0]);
 		if (!row || row.userId !== values[1] || row.status !== 'executing' || row.leaseUntil > new Date()) return { affectedRows: 0 };
 		row.leaseUntil = new Date(Date.now() + 45000);

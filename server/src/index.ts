@@ -23,7 +23,7 @@ registerAppRoutes(runtimeFailures);
 const startServer = async (): Promise<void> => {
 	await assertDatabaseConnection();
 	// eslint-disable-next-line no-console
-	console.log('MySQL 连接成功');
+	console.log('PostgreSQL 连接成功');
 	if (process.env.DB_AUTO_MIGRATE !== 'false') await initDatabase();
 	if (stopping) return;
 	await startBackgroundServices();

@@ -47,7 +47,7 @@ test('review HTTP endpoint enforces identity and room scope, reads real paginate
     await initDatabase();
     const users = [];
     for (const username of ['review_owner', 'review_peer', 'review_outsider']) {
-      const result = await Query('INSERT INTO user SET ?', { username, password: 'test-hash', phone: username });
+      const result = await Query('INSERT INTO \"user\" SET ?', { username, password: 'test-hash', phone: username });
       const token = jwt.sign({ id: result.insertId, username }, process.env.JWT_SECRET, { expiresIn: '5m' });
       await better_chat.set(`token:${username}`, token, 'EX', 300);
       users.push({ id: result.insertId, username, token });
@@ -58,7 +58,7 @@ test('review HTTP endpoint enforces identity and room scope, reads real paginate
     for (let i = 0; i < 57; i++) await Query('INSERT INTO message SET ?', {
       sender_id: peer.id, receiver_id: owner.id, room: 'review-room', type: 'private', media_type: 'text',
       content: i === 1 ? '原先提议周五上线' : i === 55 ? '最终决定延期，不再周五上线' : `讨论 ${i}`,
-      created_at: i === 0 ? '2026-10-23 23:59:59' : i === 56 ? '2026-10-25 00:00:00' : '2026-10-24 10:00:00'
+      created_at: i === 0 ? '2026-10-23 23:59:59+08:00' : i === 56 ? '2026-10-25 00:00:00+08:00' : '2026-10-24 10:00:00+08:00'
     });
     server.listen(0, '127.0.0.1'); await once(server, 'listening');
     const base = `http://127.0.0.1:${server.address().port}/api/chat/v1/assistant/agent/review`;
