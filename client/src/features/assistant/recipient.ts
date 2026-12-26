@@ -47,13 +47,12 @@ export function recipientIntent(input: string, reference?: Reference) {
 			? { name: forward[2], index: ordinalIndex(forward[1]) }
 			: { name: forward[2], useDraft: true };
 
-	const direct = text.match(
-		/^(?:发给|发送给|回复给|回复|告诉)([^，,：:。\s！?？]{1,32})[，,：:\s]+.+$/s
-	);
+	const direct = text.replace(/^(?:发给|发送给|回复给|回复|告诉)/, '');
+	const directName = direct === text ? undefined : direct.match(/^([^，,：:。\s！?？]{1,32})[，,：:\s].+$/s)?.[1];
 	const name =
-		direct?.[1] ??
+		directName ??
 		text.match(
-			/^给([^，,：:。\s]{1,32}?)(?:发消息|发一条消息|发个消息|回消息|回复)[，,：:\s]*.+$/s
+			/^给([^，,：:。\s]{1,32}?)(?:发消息|发一条消息|发个消息|回消息|回复).+$/s
 		)?.[1];
 	if (!name || ['一下', '一下对方', '这个群', '当前会话'].includes(name)) return;
 	if (['他', '她', '对方'].includes(name) && !reference?.room) return;

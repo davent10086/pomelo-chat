@@ -157,7 +157,7 @@ async function run() {
     const db = await new Promise((resolve, reject) => {
       const request = indexedDB.open('pomelo-pending-messages', 1);
       request.onupgradeneeded = () => request.result.createObjectStore('messages', { keyPath: 'key' });
-      request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
+      request.onsuccess = () => resolve(request.result); request.onerror = () => reject(new Error(request.error?.message || 'IndexedDB request failed', { cause: request.error }));
     });
     await new Promise((resolve, reject) => {
       const tx = db.transaction('messages', 'readwrite');

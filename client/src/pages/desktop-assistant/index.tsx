@@ -113,9 +113,9 @@ export default function DesktopAssistant() {
 	if (!bridge) return <div className="assistant-unavailable">请通过 pnpm dev:desktop 打开桌面助手。</div>;
 	if (!ready || !snapshot.auth) return null;
 	return <div className={`assistant-root ${dragging ? 'is-dragging' : ''}`} data-phase={phase}>
-		{phase === 'collapsed' && <div className="assistant-ball-wrap" onPointerDown={beginDrag} onPointerMove={moveDrag} onPointerUp={endDrag}
-			onPointerCancel={endDrag} onClick={toggle}>
-			<button className={`assistant-ball ${unread ? 'has-unread' : ''}`} title={windowError || '展开 AI 助手'} aria-label="展开 AI 助手">
+		{phase === 'collapsed' && <div className="assistant-ball-wrap">
+			<button type="button" onPointerDown={beginDrag} onPointerMove={moveDrag} onPointerUp={endDrag}
+			onPointerCancel={endDrag} onClick={toggle} className={`assistant-ball ${unread ? 'has-unread' : ''}`} title={windowError || '展开 AI 助手'} aria-label="展开 AI 助手">
 				<img src="/ai-assistant.svg" alt="" draggable={false} /><strong>AI</strong><span className="assistant-tab-arrow">‹</span>{unread && <span className="unread-dot" />}
 			</button>
 		</div>}

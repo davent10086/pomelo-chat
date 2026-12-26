@@ -7,7 +7,7 @@ export const formatBytes = (bytes: number, decimals = 2): string => {
 	const sizes = ['B', 'K', 'M', 'G', 'T', 'P', 'E', 'Z', 'Y'];
 	const i = Math.floor(Math.log(bytes) / Math.log(k));
 
-	return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + sizes[i];
+	return Number.parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + sizes[i];
 };
 
 // 时间转换

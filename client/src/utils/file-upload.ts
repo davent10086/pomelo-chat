@@ -100,15 +100,15 @@ export async function uploadFile(
 						);
 						finalize(() => {
 							if (result.success) resolve(result);
-							else reject({ success: false, message: result.message });
+							else reject(Object.assign(new Error(result.message), { success: false }));
 						});
 					} catch (error: unknown) {
 						const err = error as { message?: string };
-						finalize(() => reject({ success: false, message: err.message || '上传失败' }));
+						finalize(() => reject(Object.assign(new Error(err.message || '上传失败'), { success: false })));
 					}
 					break;
 				case 'fail':
-					finalize(() => reject({ success: false, message: '文件分片处理出错' }));
+					finalize(() => reject(Object.assign(new Error('文件分片处理出错'), { success: false })));
 					break;
 				default:
 					break;
@@ -116,7 +116,7 @@ export async function uploadFile(
 		};
 		// M9: Worker 异常时也 terminate
 		sliceFileWorker.onerror = () => {
-			finalize(() => reject({ success: false, message: '文件分片处理出错' }));
+			finalize(() => reject(Object.assign(new Error('文件分片处理出错'), { success: false })));
 		};
 	});
 }

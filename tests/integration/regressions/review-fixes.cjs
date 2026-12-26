@@ -6,7 +6,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { EventEmitter, once } = require('node:events');
 const WebSocket = serverRequire('ws');
-const md5 = bytes => createHash('md5').update(bytes).digest('hex');
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
 module.exports = async ({ Query, request, verify, chunk, token, actor, base }) => {
   const { better_chat } = require("../../../server/src/infrastructure/redis");
@@ -62,7 +62,7 @@ module.exports = async ({ Query, request, verify, chunk, token, actor, base }) =
 
   const files = require("../../../server/src/modules/files/repository");
   const upload = async bytes => {
-    const hash = md5(bytes), verified = await verify(hash);
+    const hash = sha256(bytes), verified = await verify(hash);
     assert.equal(verified.status, 200);
     for (let index = 1; index <= 4; index++) {
       const size = bytes.length / 4;
@@ -86,7 +86,7 @@ module.exports = async ({ Query, request, verify, chunk, token, actor, base }) =
 
   const a = await upload(Buffer.alloc(32, 8)), b = await upload(Buffer.alloc(32, 9));
   const merges = await Promise.all([merge(a), merge(b)]);
-  assert.deepEqual(merges.map(item => item.status).sort(), [200, 413], 'concurrent different files cannot overspend cumulative storage');
+  assert.deepEqual(merges.map(item => item.status).sort((a, b) => a - b), [200, 413], 'concurrent different files cannot overspend cumulative storage');
   const stored = (await Query('SELECT SUM(size) AS total FROM file_metadata WHERE owner_id=?', [actor.id]))[0].total;
   assert.equal(Number(stored), 60, 'completed files stay charged after temporary quota is released');
   const winner = merges[0].status === 200 ? a : b;

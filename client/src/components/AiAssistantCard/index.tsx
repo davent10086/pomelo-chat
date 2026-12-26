@@ -43,14 +43,14 @@ const AiAssistantCard: React.FC<Props> = ({ userId, onChooseChat, name = 'AI助�
 
   // 渲染AI助手卡片
   return (
-    <div className={styles.aiAssistant} onClick={handleClick}>
+    <button type="button" className={styles.aiAssistant} onClick={handleClick}>
       <ImageLoad src={avatar} />
-      <div className={styles.info}>
+      <span className={styles.info}>
         <span className={styles.name}>{name}</span>
         <span className={styles.desc}>{desc}</span>
-      </div>
+      </span>
       <span className={styles.badge}>AI</span>
-    </div>
+    </button>
   );
 };
 

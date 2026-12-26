@@ -26,7 +26,7 @@ const importKey = async () => {
 const hexToBytes = (hex: string) => {
 	const arr = new Uint8Array(hex.length / 2);
 	for (let i = 0; i < arr.length; i++) {
-		arr[i] = parseInt(hex.substr(i * 2, 2), 16);
+		arr[i] = Number.parseInt(hex.substr(i * 2, 2), 16);
 	}
 	return arr;
 };

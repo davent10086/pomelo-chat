@@ -83,7 +83,7 @@ export class Request {
 						void window.pomeloDesktop.invalidateAuth(currentToken).catch(() => undefined);
 					} else window.location.assign('/login');
 				}
-				return Promise.reject(apiError);
+				throw Object.assign(new Error(apiError.message), apiError);
 			}
 		);
 	}

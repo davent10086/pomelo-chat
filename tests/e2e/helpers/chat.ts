@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { testApiURL, testWebOrigin } from "./endpoints";
 import { expect, request, type Page } from "@playwright/test";
 
@@ -8,7 +9,7 @@ export const createUserFactory = (
   const stamp = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
   return async (index: number) => {
     const username = `${prefix}_${stamp}_${index}`,
-      password = "Browser123!";
+      password = `A9!${randomBytes(8).toString("hex")}`;
     expect(
       (
         await api.post("auth/register", {

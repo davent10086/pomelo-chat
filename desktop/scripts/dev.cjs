@@ -23,11 +23,11 @@ function shutdown(code = 0) {
   const exits = [...children].map(child => new Promise(resolve => {
     child.once('exit', resolve);
     if (process.platform === 'win32') {
-      const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+      const killer = spawn(require('node:path').join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe'), ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
       killer.on('error', () => { child.kill(); });
     } else child.kill('SIGTERM');
   }));
-  Promise.all(exits).then(() => process.exit(code));
+  Promise.all(exits).then(() => process.exit(code)).catch(() => process.exit(1));
   setTimeout(() => process.exit(code), 5000).unref();
 }
 process.on('SIGINT', () => shutdown());

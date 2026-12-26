@@ -169,9 +169,8 @@ const runAgent = async (
 	// Explicit verbatim text is data, not an instruction for the model to rewrite.
 	const exact = input
 		.trim()
-		.match(
-			/^(?:请)?(?:帮我|替我)?(?:回复对方|回复他|回复她|发给对方)[，,。\s]*正文(?:严格使用|原样使用|照发)[：:]\s*(.+)$/s
-		)?.[1]
+		.replace(/^请?(?:帮我|替我)?/, '')
+		.match(/^(?:回复对方|回复他|回复她|发给对方)[，,。\s]*正文(?:严格使用|原样使用|照发)[：:](.+)$/s)?.[1]
 		?.trim();
 	if (room?.startsWith('ai_')) room = undefined;
 	const history = context?.recentMessagesText || '';

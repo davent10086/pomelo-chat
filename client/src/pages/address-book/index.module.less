@@ -29,6 +29,14 @@
 				width: 100%;
 				height: 100%;
 
+				.aiAssistant, .groupChat {
+					background: transparent;
+					border: 0;
+					text-align: left;
+					color: inherit;
+					font: inherit;
+				}
+
 				.aiAssistant {
 					width: 100%;
 					display: flex;
@@ -143,6 +151,7 @@
 					overflow: scroll;
 
 					.groupChat {
+						width: 100%;
 						display: flex;
 						align-items: center;
 						border-bottom: 0.003rem solid @item-border-color;
@@ -268,7 +277,6 @@
 
 					input {
 						border: none;
-						box-shadow: none;
 						border-radius: 0;
 						background-color: transparent;
 						box-shadow: none;

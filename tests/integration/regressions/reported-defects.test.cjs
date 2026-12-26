@@ -25,12 +25,14 @@ const { better_chat } = require("../../../server/src/infrastructure/redis");
 const { createRateLimiter } = require("../../../server/src/infrastructure/rate-limit");
 const { collectExpiredUploads } = require("../../../server/src/modules/files/upload-policy");
 const appModule = require("../../../server/src/controller/app");
-const md5 = bytes => createHash('md5').update(bytes).digest('hex');
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 let server, limiterServer;
 (async () => {
   await initDatabase();
   const username = 'reg_' + randomUUID().slice(0, 10);
-  const inserted = await Query('INSERT INTO \"user\" (username,password,phone) VALUES (?,?,?)', [username, 'test-only', username]);
+  // Legacy unsalted digest for the test input 'wrong' must never authenticate.
+  const legacyDigest = '2bda2998d9b0ee197da142a0447f6725';
+  const inserted = await Query('INSERT INTO \"user\" (username,password,phone) VALUES (?,?,?)', [username, legacyDigest, username]);
   const token = jwt.sign({ id: inserted.insertId, username }, process.env.JWT_SECRET);
   await better_chat.set(`token:${username}`, token, 'EX', 600);
   const { verifyTokensWithSessions } = require("../../../server/src/modules/identity/session");
@@ -85,13 +87,13 @@ let server, limiterServer;
   await calls.transitionCall(anotherCall.id, username, 'leave');
   await calls.transitionCall(groupCall.id, peerName, 'leave');
   assert.equal(await calls.getRoomCall('group', groupCall.room), null, 'ended call releases its room reservation');
-  assert.equal((await request('/auth/login', { username, password: 'wrong' })).status, 400);
+  assert.equal((await request('/auth/login', { username, password: 'wrong' })).status, 400, 'legacy digest login is disabled');
   const failures = [];
   for (let attempt = 0; attempt < 10; attempt++) failures.push(await request('/auth/login', { username: attempt % 2 ? username.toUpperCase() : username, password: 'wrong' }));
   assert.equal(failures.at(-1).status, 429, 'case aliases cannot bypass the stored-account limit');
 
   const verify = hash => request('/file/verify_file', { fileHash: hash, totalCount: 4, extname: 'txt' });
-  const hash = md5(Buffer.alloc(32, 1)), v = await verify(hash); assert.equal(v.status, 200);
+  const hash = sha256(Buffer.alloc(32, 1)), v = await verify(hash); assert.equal(v.status, 200);
   const chunk = (hash, uploadToken, index, bytes) => {
     const form = new FormData(); form.set('chunk', new Blob([bytes], { type: 'text/plain' }), 'chunk');
     form.set('fileHash', hash); form.set('extname', '.TXT'); form.set('chunkIndex', String(index)); form.set('uploadToken', uploadToken);
@@ -109,7 +111,7 @@ let server, limiterServer;
   await collectExpiredUploads();
   assert.equal(await better_chat.hlen(`upload:quota:${inserted.insertId}`), 0, 'expired chunks release all reservations');
 
-  const faultHash = md5(Buffer.alloc(16, 2)), faultSession = await verify(faultHash);
+  const faultHash = sha256(Buffer.alloc(16, 2)), faultSession = await verify(faultHash);
   const expire = better_chat.expire;
   better_chat.expire = async () => { throw Error('injected renewal failure after disk commit'); };
   try { assert.equal((await chunk(faultHash, faultSession.body.data.uploadToken, 1, Buffer.alloc(16, 2))).status, 500); }
@@ -117,7 +119,7 @@ let server, limiterServer;
   assert.equal((await better_chat.hvals(`upload:quota:${inserted.insertId}`)).reduce((sum, value) => sum + Number(value), 0), 16, 'post-write Redis failure must not release bytes still on disk');
   await better_chat.del(`upload:session:${inserted.insertId}:${faultHash}:txt`); await collectExpiredUploads();
 
-  const lostHash = md5(Buffer.alloc(16, 3)), lostSession = await verify(lostHash);
+  const lostHash = sha256(Buffer.alloc(16, 3)), lostSession = await verify(lostHash);
   const fs = require('node:fs/promises'), path = require('node:path');
   const write = fs.writeFile;
   let resume, entered;
@@ -140,21 +142,23 @@ let server, limiterServer;
   } finally { resume(); fs.writeFile = write; }
   await better_chat.del(`upload:session:${inserted.insertId}:${lostHash}:txt`); await collectExpiredUploads();
 
-  const payload = Buffer.from('hello world!'), completeHash = md5(payload), ready = await verify(completeHash);
+  const payload = Buffer.from('hello world!'), completeHash = sha256(payload), ready = await verify(completeHash);
   for (let index = 1; index <= 4; index++) assert.equal((await chunk(completeHash, ready.body.data.uploadToken, index, payload.subarray((index - 1) * 3, index * 3))).status, 200);
   const merged = await request('/file/merge_chunk', { fileHash: completeHash, extname: 'txt', uploadToken: ready.body.data.uploadToken });
   assert.equal(merged.status, 200); assert.equal(await better_chat.hlen(`upload:quota:${inserted.insertId}`), 0);
-  const media = await fetch(`http://127.0.0.1:${server.address().port}${merged.body.data.filePath}`, { headers: { Authorization: `Bearer ${token}` } });
+  const expectedPath = `/uploads/${Number(inserted.insertId)}/file/${completeHash}.txt`;
+  assert.equal(merged.body.data.filePath, expectedPath);
+  const mediaBase = `http://127.0.0.1:${server.address().port}${expectedPath}`;
+  const media = await fetch(mediaBase, { headers: { Authorization: `Bearer ${token}` } });
   assert.equal(media.status, 200); assert.equal(await media.text(), payload.toString());
   const access = await request('/file/media_access', { path: merged.body.data.filePath });
   assert.equal(access.status, 200);
-  const mediaBase = `http://127.0.0.1:${server.address().port}${merged.body.data.filePath}`;
   assert.equal((await fetch(`${mediaBase}?token=${encodeURIComponent(token)}`)).status, 401, 'login bearer is never accepted in media URLs');
-  const accessUrl = `${mediaBase}?access=${access.body.data.access}`;
+  const accessUrl = `${mediaBase}?access=${encodeURIComponent(access.body.data.access)}`;
   const partial = await fetch(accessUrl, { headers: { Range: 'bytes=0-4' } });
   assert.equal(partial.status, 206); assert.equal(await partial.text(), 'hello');
   assert.equal((await fetch(accessUrl, { method: 'HEAD' })).status, 200);
-  assert.equal((await fetch(accessUrl.replace(completeHash, 'a'.repeat(32)))).status, 401, 'capability cannot be reused for another path');
+  assert.equal((await fetch(accessUrl.replace(completeHash, 'a'.repeat(completeHash.length)))).status, 401, 'capability cannot be reused for another path');
   await better_chat.set(`token:${username}`, 'revoked');
   assert.equal((await fetch(accessUrl)).status, 401, 'revoking the login revokes media capabilities');
   await better_chat.set(`token:${username}`, token, 'EX', 600);

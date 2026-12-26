@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { AckFrame, HistoryFrame } from '@pomelo/contracts';
 import type { RawData, WebSocket } from 'ws';
 import type { Request } from 'express';
@@ -133,7 +134,7 @@ export const connectChat = async (ws: WebSocket, req: Request): Promise<void> =>
 		await joinRoomFanout(room, ws);
 		if (ws.readyState !== 1) return;
 		ChatRooms[room] ||= {};
-		const socketKey = `${id}:${Math.random().toString(36).slice(2)}`;
+		const socketKey = `${id}:${randomUUID()}`;
 		ChatRooms[room][socketKey] = { ws, userId: decoded.id as UserId, type };
 		registerSessionSocket(ws, String(decoded.username), token, verifyTokenWithSession);
 		// Register message handling before the initial history frame. A client may

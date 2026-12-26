@@ -41,7 +41,7 @@ services:
     restart: unless-stopped
   web:
     build: {context: ., target: web}
-    ports: ['8080:80']
+    ports: ['8080:8080']
     depends_on:
       server: {condition: service_healthy}
     restart: unless-stopped

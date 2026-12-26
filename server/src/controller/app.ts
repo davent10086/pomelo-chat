@@ -26,6 +26,7 @@ import { Query } from '../infrastructure/database-query';
 import { better_chat } from '../infrastructure/redis';
 
 const app = express();
+app.disable('x-powered-by');
 if (process.env.TRUST_PROXY) app.set('trust proxy', process.env.TRUST_PROXY.split(',').map(value => value.trim()));
 let routesRegistered = false;
 

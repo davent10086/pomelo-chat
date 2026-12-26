@@ -140,7 +140,7 @@ const Login = () => {
 			} else {
 				setIsRemember(false);
 			}
-		});
+		}).catch(() => setIsRemember(false));
 	}, [desktop, loginFormInstance]);
 
 	// 控制修改密码的弹窗显隐
@@ -169,14 +169,14 @@ const Login = () => {
 										记住登录
 									</Checkbox>
 								</div>
-								<div
+								<button type="button"
 									className={styles.forgetpasTool}
 									onClick={() => {
 										handleForgetModal(true);
 									}}
 								>
 									忘记密码？
-								</div>
+								</button>
 							</div>
 						</Form.Item>
 						<Form.Item>

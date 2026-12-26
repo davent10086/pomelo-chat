@@ -2,7 +2,7 @@
 import { startChatBackend } from './chat-backend.mjs';
 import { createRequire } from 'node:module';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import path from 'node:path';
 const require = createRequire(path.resolve('server/package.json')), WS = require('ws');
 const output = path.resolve('test-results', `message-protection-${new Date().toISOString().replace(/[:.]/g, '-')}`);
@@ -64,7 +64,7 @@ async function phase(name, concurrency, operation) {
         const result = await operation(worker, id);
         if (result.name === 'error') {
           fail(result.code === 'MESSAGE_OVERLOADED' && result.retryable && result.retryAfterMs > 0, 'unexpected rejection');
-          rejected++; await sleep(Math.max(50, Math.min(2000, result.retryAfterMs)) + Math.random() * 50);
+          rejected++; await sleep(Math.max(50, Math.min(2000, result.retryAfterMs)) + randomInt(50));
         } else { success++; latencies.push(performance.now() - began); }
       } catch (error) { errors[error.message] = (errors[error.message] || 0) + 1; }
     }

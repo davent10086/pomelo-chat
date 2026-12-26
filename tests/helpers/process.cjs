@@ -5,13 +5,13 @@ const stopTree = async child => {
   if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
   if (process.platform === 'win32') {
     await new Promise(resolve => {
-      const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+      const killer = spawn(require('node:path').join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe'), ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
       killer.once('error', resolve); killer.once('close', resolve);
     });
   } else {
     // Capture descendants before terminating their parent; detached web servers
     // may have their own process group, so killing only our group is insufficient.
-    const listing = await new Promise(resolve => execFile('ps', ['-eo', 'pid=,ppid='], { timeout: 5000 }, (error, stdout) => resolve(error ? '' : stdout)));
+    const listing = await new Promise(resolve => execFile('/bin/ps', ['-eo', 'pid=,ppid='], { timeout: 5000 }, (error, stdout) => resolve(error ? '' : stdout)));
     const rows = listing.trim().split('\n').map(row => row.trim().split(/\s+/).map(Number));
     const owned = new Set([child.pid]);
     let changed;

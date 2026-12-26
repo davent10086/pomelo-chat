@@ -149,7 +149,7 @@ const ChatTool = forwardRef<ChatToolHandle, IChatToolProps>((props, ref) => {
 			const el = textareaRef.current!;
 			const start = el.selectionStart ?? 0;
 			const prefix = inputValue.slice(0, start);
-			triggerSuggestions(prefix);
+			triggerSuggestions(prefix).catch(() => setSelectedIndex(-1));
 		} else if (e.key === 'Escape') {
 			if (showSuggestions || suggestionsLoading) {
 				e.preventDefault();
@@ -342,7 +342,7 @@ const ChatTool = forwardRef<ChatToolHandle, IChatToolProps>((props, ref) => {
 								aria-label={item.text}
 								onClick={() => {
 									if (item.icon !== 'icon-biaoqing') {
-										handleIconClick(item.icon);
+										handleIconClick(item.icon).catch(error => console.error('工具调用失败', error));
 									}
 								}}
 							>{toolIcons[item.icon]}</button>

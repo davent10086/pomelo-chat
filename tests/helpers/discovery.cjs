@@ -15,7 +15,7 @@ const discover = (layer, root = repoRoot) => {
     }
   };
   visit(path.join(root, roots[layer]));
-  return found.sort();
+  return found.sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
 };
 const tagsFor = file => (fs.readFileSync(path.join(repoRoot, file), 'utf8').match(/@tags ([^\r\n]+)/)?.[1] || '').split(/[ ,]+/).filter(Boolean);
 const inventory = () => Object.keys(roots).flatMap(layer => discover(layer).map(file => ({ layer, file, tags: tagsFor(file) })));

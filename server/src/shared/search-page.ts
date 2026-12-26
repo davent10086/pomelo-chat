@@ -8,7 +8,7 @@ export const parseSearchPage = (query: {
 			? fallback
 			: typeof value === 'string' && /^\d+$/.test(value)
 				? Number(value)
-				: NaN;
+				: Number.NaN;
 	const afterId = parse(query.afterId, 0);
 	const limit = parse(query.limit, 30);
 	return Number.isSafeInteger(afterId) &&

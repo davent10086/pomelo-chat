@@ -12,7 +12,6 @@ type UserRow = { id: number; username: string; name: string; avatar: string };
 type IdRow = { id: number };
 type ConversationRow = { id: number; last_seq: number };
 
-const PASSWORD = 'AnimeDemo123!';
 const AVATAR_BASE = 'https://api.dicebear.com/10.x/lorelei/svg?backgroundType=gradientLinear&seed=';
 const USERS = [
 	{ username: 'bocchi_hitori', name: '后藤一里', phone: '13900010001', avatar: 'https://bocchi.rocks/tv/assets/img/page/character/hitori/main.png' },
@@ -72,6 +71,9 @@ const ensureMessage = async (
 };
 
 const main = async () => {
+	const PASSWORD = process.env.POMELO_DEMO_PASSWORD;
+	if (!PASSWORD || Buffer.byteLength(PASSWORD) > 72)
+		throw new Error('Set POMELO_DEMO_PASSWORD (up to 72 bytes) before seeding demo accounts');
 	await assertDatabaseConnection();
 	await initDatabase();
 	const password = await bcrypt.hash(PASSWORD, 10);
@@ -111,7 +113,7 @@ const main = async () => {
 		await ensureMessage(query, groupRoom, 'group', groupId, sora.id, '我投校园乐队！OP 的吉他前奏太上头了。', 'anime-demo-group-2');
 		await ensureMessage(query, groupRoom, 'group', groupId, hikari.id, '周五见，记得带上你最喜欢的角色表情包～', 'anime-demo-group-3');
 	});
-	console.log(`Anime demo data ready. Password for all accounts: ${PASSWORD}`);
+	console.log('Anime demo data ready.');
 	console.log(`Accounts: ${USERS.map(user => user.username).join(', ')}`);
 };
 

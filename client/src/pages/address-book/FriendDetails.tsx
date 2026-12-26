@@ -75,7 +75,7 @@ export function FriendDetails({
 			<div className={styles.btns}>
 				<Button
 					onClick={() => {
-						updateFriend();
+						void updateFriend();
 					}}
 				>
 					保存信息

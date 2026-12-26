@@ -10,7 +10,7 @@ const assertNotProduction = (env = process.env) => {
 };
 const assertTestTarget = value => {
   const url = new URL(value);
-  if (!['postgresql:', 'postgres:'].includes(url.protocol) || !/(^|[_-])test([_-]|$)|[_-]test$/i.test(decodeURIComponent(url.pathname.slice(1))))
+  if (!['postgresql:', 'postgres:'].includes(url.protocol) || !/(^|[_-])test([_-]|$)/i.test(decodeURIComponent(url.pathname.slice(1))))
     throw new Error('DATABASE_URL_TEST must name an explicit test database (PostgreSQL)');
   return url;
 };

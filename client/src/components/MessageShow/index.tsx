@@ -69,7 +69,7 @@ const ChatContent = (props: React.PropsWithChildren<IChatContentProps>): JSX.Ele
 		if (messageType !== 'text' && mediaURL) {
 			urlExists(mediaURL).then(res => {
 				if (active) setIsFileExist(res);
-			});
+			}).catch(() => { if (active) setIsFileExist(false); });
 		}
 		if (mediaURL && (messageType === 'image' || messageType === 'video')) {
 			getMediaSize(mediaURL, messageType)

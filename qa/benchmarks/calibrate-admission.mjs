@@ -195,7 +195,11 @@ for (const profile of profiles.filter(p => selected ? selected.includes(p.name) 
       if (!burst) await sleep(5);
     }
     const stopped = performance.now();
-    while (outstanding && performance.now() - stopped < 15000) await sleep(10);
+    // Socket callbacks settle outstanding receipts while the generator yields.
+    while (performance.now() - stopped < 15000) {
+      if (outstanding === 0) break;
+      await sleep(10);
+    }
     const receiptDrainMs = performance.now() - stopped;
     let audit = await backend.auditMessages();
     while (Number(audit.pendingOutbox) && performance.now() - stopped < 15000) {

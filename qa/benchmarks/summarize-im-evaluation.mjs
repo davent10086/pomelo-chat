@@ -1,10 +1,31 @@
-import { readFile, writeFile, readdir } from 'node:fs/promises';
+import { readFile, writeFile, readdir, realpath, rename } from 'node:fs/promises';
 import path from 'node:path';
-const dir = process.argv[2] || path.join('test-results', (await readdir('test-results')).filter(name => name.startsWith('im-evaluation-')).sort().at(-1));
-const manifest = JSON.parse(await readFile(path.join(dir, 'manifest.json')));
+import { randomUUID } from 'node:crypto';
+const results = await realpath('test-results');
+const runs = (await readdir(results, { withFileTypes: true }))
+  .filter(entry => entry.isDirectory() && /^im-evaluation-[a-zA-Z0-9_-]+$/.test(entry.name))
+  .map(entry => path.join(results, entry.name)).sort((a, b) => a.localeCompare(b));
+const requested = process.argv[2] && path.resolve(process.argv[2]);
+const dir = requested ? runs.find(run => path.relative(run, requested) === '') : runs.at(-1);
+if (!dir) throw new Error('Expected a test-results/im-evaluation-* directory');
+
+async function readReport(file, expectedName = 'report.json') {
+  const target = await realpath(file);
+  if (path.dirname(path.dirname(target)) !== results || path.basename(target) !== expectedName)
+    throw new Error('Report outside the test results directory');
+  return JSON.parse(await readFile(target, 'utf8'));
+}
+
+async function saveReport(name, data) {
+  const temp = path.join(dir, randomUUID() + '.tmp');
+  await writeFile(temp, data, { flag: 'wx' });
+  await rename(temp, path.join(dir, name));
+}
+
+const manifest = await readReport(path.join(dir, 'manifest.json'), 'manifest.json');
 const functionalStage = manifest.stages.find(stage => stage.name === 'multi-instance');
 const functionalPath = manifest.functionalReport || functionalStage?.report;
-const functional = functionalPath ? JSON.parse(await readFile(functionalPath)) : undefined;
+const functional = functionalPath ? await readReport(functionalPath) : undefined;
 const format = value => value == null ? '—' : Number(value).toFixed(2);
 const pct = (count, total) => total ? `${(count / total * 100).toFixed(2)}%` : '—';
 const lines = [
@@ -43,7 +64,7 @@ const lines = [
 const summaries = [];
 for (const stage of manifest.stages) {
   if (!stage.report) continue;
-  const report = JSON.parse(await readFile(stage.report));
+  const report = await readReport(stage.report);
   if (stage.name.startsWith('calibration-')) for (const trial of report.trials) for (const row of trial.phases) {
     const instances = trial.topology.instances.length;
     const errors = Object.values(row.errors).reduce((sum, n) => sum + n, 0);
@@ -73,7 +94,7 @@ for (const row of summaries.filter(row => !row.meetsLatencyTargets)) lines.push(
 );
 lines.push('', '门槛采用周期采样并发准入，存在超调；例如采样值超过 500 不能解读为 500 条硬队列上限。高负载退化的具体根因仍需独立采集 SQL 锁等待、Outbox 认领/投递耗时及进程资源曲线，当前证据不足以归因到语言、ORM 或硬件。', '');
 for (const stage of manifest.stages.filter(stage => stage.name.startsWith('protection-'))) {
-  const report = JSON.parse(await readFile(stage.report));
+  const report = await readReport(stage.report);
   lines.push('## 既有闭环保护脚本', '', '每阶段 15 秒，客户端收到明确拒绝后退避，因此提供速率不是固定外生负载。私聊延迟包含接收方，群聊时延只含 ACK，群全员完整性在阶段结束后另行检查。', '', '| 阶段 | 尝试 | 接受 | 保护拒绝 | 接受 条/秒 | P95 ms | P99 ms | 意外错误 |', '|---|---:|---:|---:|---:|---:|---:|---:|');
   for (const row of report.rows) lines.push(`| ${row.name} | ${row.attempts} | ${row.success} | ${row.rejected} | ${format(row.successPerSecond)} | ${format(row.p95Ms)} | ${format(row.p99Ms)} | ${JSON.stringify(row.errors)} |`);
   lines.push('', `群接收完整性：${JSON.stringify(report.group)}；审计：${JSON.stringify(report.audit)}。`, '');
@@ -90,6 +111,6 @@ lines.push('## OpenIM 对照判断', '',
   ...manifest.limitations.map(line => `- ${line}`), '',
   '建议后续固定生产 Linux/Redis 版本，开展跨物理机、真实网络、长时间运行和依赖故障演练；需要比较性能时，在相同硬件和消息/群规模/持久化语义下另跑 OpenIM。'
 );
-await writeFile(path.join(dir, 'summary.json'), JSON.stringify({ functional: functional?.completed, stagesCompleted: manifest.completed, rows: summaries }, null, 2));
-await writeFile(path.join(dir, 'REPORT.md'), lines.join('\n') + '\n');
+await saveReport('summary.json', JSON.stringify({ functional: functional?.completed, stagesCompleted: manifest.completed, rows: summaries }, null, 2));
+await saveReport('REPORT.md', lines.join('\n') + '\n');
 console.log(path.resolve(dir, 'REPORT.md'));

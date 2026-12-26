@@ -28,7 +28,7 @@ const open = () => {
 			};
 			request.onerror = () => {
 				database = undefined;
-				reject(request.error);
+				reject(new Error(request.error?.message || 'IndexedDB request failed', { cause: request.error }));
 			};
 			request.onblocked = () => {
 				database = undefined;

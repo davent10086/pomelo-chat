@@ -80,14 +80,14 @@ const AddressBook = forwardRef(({ handleChooseChat }: IAddressBookProps, ref) =>
 			children: groups.length ? (
 				<div className={styles.groupChatList}>
 					{groups.map(group => (
-						<div
+						<button type="button"
 							key={group.id}
 							onClick={() => void data.selectGroup(group)}
 							className={`${styles.groupChat} ${curGroupChatInfo?.id === group.id ? styles.curGroupChatInfo : ''}`}
 						>
 							<ImageLoad src={group.avatar} />
 							<span>{group.name}</span>
-						</div>
+						</button>
 					))}
 				</div>
 			) : (

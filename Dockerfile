@@ -17,5 +17,9 @@ HEALTHCHECK --interval=30s --timeout=5s CMD node -e "fetch('http://127.0.0.1:300
 CMD ["node", "dist/index.js"]
 
 FROM nginx:1.28-alpine AS web
+RUN sed -i -e '/^user /d' -e 's|^pid .*;|pid /tmp/nginx.pid;|' /etc/nginx/nginx.conf \
+    && chown -R nginx:nginx /var/cache/nginx
+USER nginx
+EXPOSE 8080
 COPY --from=build /app/client/dist /usr/share/nginx/html
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf

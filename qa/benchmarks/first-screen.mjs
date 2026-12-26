@@ -10,6 +10,20 @@ import { gzipSync } from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+function gitExecutable() {
+  const configured = process.env.POMELO_GIT_BIN;
+  if (configured) {
+    if (!path.isAbsolute(configured)) throw new Error('POMELO_GIT_BIN must be an absolute path');
+    return configured;
+  }
+  if (process.platform !== 'win32') return '/usr/bin/git';
+  const registry = path.join(process.env.SystemRoot || 'C:/Windows', 'System32', 'reg.exe');
+  const install = execFileSync(registry, ['query', 'HKLM\\SOFTWARE\\GitForWindows', '/v', 'InstallPath'], { encoding: 'utf8' })
+    .match(/REG_SZ\s+(.+)/)?.[1].trim();
+  if (!install || !path.isAbsolute(install)) throw new Error('Set POMELO_GIT_BIN to the absolute Git executable path');
+  return path.join(install, 'cmd', 'git.exe');
+}
+const git = gitExecutable();
 const client = path.join(root, 'client');
 const requireClient = createRequire(path.join(client, 'package.json'));
 const viteEntry = path.join(path.dirname(requireClient.resolve('vite/package.json')), 'dist/node/index.js');
@@ -176,8 +190,8 @@ try {
   const reductionPercent = Object.fromEntries(Object.keys(baseline).map(key => [key, (baseline[key].median - optimized[key].median) / baseline[key].median * 100]));
   const metadata = {
     measuredAt: new Date().toISOString(), node: process.version, chromium: browser.version(), runs,
-    revision: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
-    workingTreeStatus: execFileSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' }).trim(),
+    revision: execFileSync(git, ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
+    workingTreeStatus: execFileSync(git, ['status', '--porcelain'], { cwd: root, encoding: 'utf8' }).trim(),
     route: chat ? '/' : '/login', compression: 'gzip', conditions, ...(chat ? { dataset: fixture.dataset, externalImages: 'Known external image hosts blocked via CDP; image-loading performance excluded.' } : {}),
     baseline: 'Current working tree with React.lazy routes made eager and manualChunks disabled; not a historical commit.',
     limitations: chat ? 'Authenticated homepage with real isolated local MySQL/Redis/backend and synthetic users. Existing token supplied before navigation; excludes login time. Assets throttled; loopback WebSockets may bypass Chromium HTTP throttling. Warm cache primes only homepage, not conversation. Both optimizations change together. Not production data; negative reduction means regression.' : 'Cold unauthenticated login page; local synthetic throttling; backend/API calls blocked. FCP/LCP are lab measurements, not production or authenticated-chat measurements. Both optimizations change together; individual effects are not isolated. Negative reduction means regression.'

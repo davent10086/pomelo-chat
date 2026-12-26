@@ -142,7 +142,7 @@ export async function startChatBackend(root, options = {}) {
       });
     }
     const base = `http://127.0.0.1:${port}`;
-    const password = 'BenchmarkOnly123!';
+    const password = options.loginPassword ?? randomUUID();
     const api = async (route, body, token) => {
       const response = await fetch(`${base}/api/chat/v1/${route}`, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
       const result = await response.json();

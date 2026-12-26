@@ -60,7 +60,10 @@ const sockets = [];
 const uploadedDirs = [];
 let base;
 const request = async (endpoint, data, token, method = data === undefined ? 'GET' : 'POST') => {
-	const res = await fetch(`${base}/api/chat/v1${endpoint}`, {
+	const target = new URL(`/api/chat/v1${endpoint}`, base);
+	if (target.origin !== base || !target.pathname.startsWith('/api/chat/v1/')) throw new Error('Invalid test route');
+	const res = await fetch(target, {
+		redirect: 'error',
 		method,
 		headers: {
 			'Content-Type': 'application/json',
@@ -282,7 +285,7 @@ const send = async (
 	);
 	assert.equal((await send(ca, 'different text', 'text', 'system_durable_key')).name, 'error');
 	const bytes = Buffer.from('owned attachment'),
-		hash = createHash('md5').update(bytes).digest('hex');
+		hash = createHash('sha256').update(bytes).digest('hex');
 	const verified = await request(
 		'/file/verify_file',
 		{ fileHash: hash, totalCount: 1, extname: 'txt' },
@@ -310,7 +313,8 @@ const send = async (
 		a.token
 	);
 	assert.equal(merged.code, 200, JSON.stringify(merged));
-	const filePath = merged.data.filePath;
+	const filePath = `/uploads/${Number(a.id)}/file/${hash}.txt`;
+	assert.equal(merged.data.filePath, filePath);
 	uploadedDirs.push(path.resolve('uploads', String(a.id)));
 	assert.equal(
 		(await request('/file/verify_file', { fileHash: hash, totalCount: 1, extname: 'txt' }, a.token))

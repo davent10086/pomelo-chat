@@ -37,7 +37,7 @@ export class ReconnectingWebSocket {
 
 	// 对外暴露的回调，与原生 WebSocket 事件一一对应
 	public onOpen: ((e: Event) => void) | null = null;
-	public onMessage: ((e: MessageEvent) => void) | null = null;
+	public onMessage: ((e: MessageEvent) => void | Promise<void>) | null = null;
 	public onError: ((e: Event) => void) | null = null;
 	public onClose: ((e: CloseEvent) => void) | null = null;
 	/** 每次重连时触发，参数为当前重连次数 */
@@ -124,7 +124,7 @@ export class ReconnectingWebSocket {
 		};
 
 		this.ws.onmessage = (e: MessageEvent) => {
-			this.onMessage?.(e);
+			Promise.resolve(this.onMessage?.(e)).catch(error => console.error('消息同步失败', error));
 		};
 
 		this.ws.onerror = (e: Event) => {

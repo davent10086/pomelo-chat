@@ -43,21 +43,6 @@ export const findUserByUsername = <T = unknown>(
 	);
 };
 
-export const upgradePasswordHash = <T = unknown>(
-	bindings: unknown,
-	executor: SqlQuery = Query
-): Promise<T> => {
-	const args = bindings as unknown[];
-	return ormQuery<T>(
-		executor,
-		db =>
-			db.user
-				.updateMany({ where: { id: Number(args[1]) }, data: { password: String(args[0]) } })
-				.then(result => ({ affectedRows: result.count })),
-		() => executor<T>(`UPDATE "user" SET password = ? WHERE id = ?`, bindings)
-	);
-};
-
 export const findRegistrationConflict = <T = unknown>(
 	bindings: unknown,
 	executor: SqlQuery = Query

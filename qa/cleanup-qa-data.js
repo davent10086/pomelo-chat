@@ -10,7 +10,7 @@ if (!runId || !databaseUrl) throw new Error('QA_RUN_ID and DATABASE_URL_TEST are
 
 const parsed = new URL(databaseUrl);
 const database = decodeURIComponent(parsed.pathname.slice(1));
-if (!/(^|[_-])test([_-]|$)|[_-]test$/i.test(database)) {
+if (!/(^|[_-])test([_-]|$)/i.test(database)) {
   throw new Error(`Refusing to clean non-test database: ${database}`);
 }
 
@@ -58,4 +58,4 @@ const cleanupRedis = async () => {
   await query('DELETE FROM friend_group WHERE user_id = ANY($1)', [userIds]);
   await query('DELETE FROM "user" WHERE id = ANY($1)', [userIds]);
   console.log(`[qa-cleanup] removed data for ${runId}`);
-})().then(cleanupRedis).finally(() => connection.end());
+})().then(cleanupRedis).finally(() => connection.end()).catch(error => { console.error(error); process.exitCode = 1; });

@@ -19,7 +19,7 @@ export default () => {
 		'/upload_chunk',
 		authenticateToken,
 		multer({
-			limits: { fileSize: 10 * 1024 * 1024 }
+			limits: { files: 1, fields: 8, parts: 10, fieldSize: 4096, fileSize: 10 * 1024 * 1024 }
 		}).single('chunk'),
 		file.uploadChunk
 	);

@@ -11,7 +11,7 @@ let connectionLimit = 10;
 
 /** Test databases must be unmistakably named so an accidental test run cannot write production data. */
 export const assertTestDatabaseTarget = (databaseName: string): void => {
-	if (!/(^|[_-])test([_-]|$)|[_-]test$/i.test(databaseName)) {
+	if (!/(^|[_-])test([_-]|$)/i.test(databaseName)) {
 		throw new Error(
 			`Refusing to run tests against non-test database: ${databaseName}. Configure DATABASE_URL_TEST.`
 		);

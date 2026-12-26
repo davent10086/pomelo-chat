@@ -152,7 +152,7 @@ export const useChatSocket = ({ onError }: UseChatSocketOptions) => {
 				if (eventCursor.current !== undefined && item.event_seq === eventCursor.current + 1)
 					eventCursor.current++;
 			};
-			ws.onMessage = async event => {
+			const handleMessage = async (event: MessageEvent) => {
 				if (epoch !== generation.current) return;
 				const message = safeParse<IMessageItem | IMessageItem[] | ChatControlFrame<IMessageItem>>(event.data, []);
 				if (Array.isArray(message)) {
@@ -253,6 +253,7 @@ export const useChatSocket = ({ onError }: UseChatSocketOptions) => {
 				void queue.current?.acknowledge([incoming]);
 				setNewMessage(previous => mergeMessages(previous, [{ ...incoming, status: 'sent' }]));
 			};
+			ws.onMessage = handleMessage;
 			ws.onClose = () => {
 				sync.disconnect();
 				if (epoch === generation.current) {

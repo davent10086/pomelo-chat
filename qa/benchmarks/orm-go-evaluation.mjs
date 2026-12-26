@@ -1,4 +1,5 @@
 // Sequential, isolated evidence collection. Never run load phases in parallel.
+import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -55,7 +56,8 @@ for (const size of [10, 20, 40]) {
 let backend;
 try {
   process.env.API_RATE_LIMIT_MAX = '1000000';
-  backend = await startChatBackend(root);
+  const loginPassword = randomUUID();
+  backend = await startChatBackend(root, { loginPassword });
   const probes = await backend.probeDatabase();
   await writeFile(path.join(output, 'database-probe.json'), JSON.stringify(probes, null, 2));
   steps.push({ name: 'database-probe', code: probes.every(p => p.errors === 0) ? 0 : 1 });
@@ -71,7 +73,7 @@ try {
         try {
           const response = await fetch(`${backend.base}/api/chat/v1/auth/login`, {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username: `bench_user_${1 + worker % 10}`, password: 'BenchmarkOnly123!' }),
+            body: JSON.stringify({ username: `bench_user_${1 + worker % 10}`, password: loginPassword }),
             signal: AbortSignal.timeout(15000)
           });
           const body = await response.json();

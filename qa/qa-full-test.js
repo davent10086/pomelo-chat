@@ -84,7 +84,7 @@ const expectBusiness = (label, response, expectedCode = 200) => {
 const makeUser = async suffix => {
   const username = `qa_${RUN_ID}_${suffix}`;
   const password = 'Qa123456!';
-  const phone = `13${String(Math.floor(Math.random() * 1e9)).padStart(9, '0')}`;
+  const phone = `13${String(require('node:crypto').randomInt(1e9)).padStart(9, '0')}`;
   const register = await post('/auth/register', { username, password, phone, avatar: '' });
   expectBusiness(`register ${username}`, register);
   const login = await post('/auth/login', { username, password });

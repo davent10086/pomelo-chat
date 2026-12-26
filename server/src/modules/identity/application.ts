@@ -53,7 +53,6 @@ export const createIdentityApplication = (dependencies: {
 		name?: string;
 		phone: string;
 		password?: string;
-		salt?: string;
 		signature?: string;
 		created_at?: string | Date;
 		[key: string]: unknown;
@@ -120,26 +119,8 @@ export const createIdentityApplication = (dependencies: {
 			// Account aliases must share a bucket based on the stored account ID.
 			if (!(await consumeRateLimit(`auth:account:${user.id}`, boundedInteger('AUTH_ACCOUNT_RATE_LIMIT_MAX', 10), 300, 'reject')))
 				return failure(AssistantStatus.RATE_LIMIT_ERR);
-			// 校验密码：兼容 bcrypt 与旧 MD5
-			let passwordOk = false;
-			let needUpgrade = false;
-			if (user.password && user.password.startsWith('$2')) {
-				// 新 bcrypt 哈希
-				passwordOk = await bcrypt.compare(password, user.password);
-			} else {
-				// 旧 MD5 + 短 salt
-				const M = (user.salt || '').slice(0, 3) + password + (user.salt || '').slice(3);
-				const hash = crypto.createHash('md5').update(M).digest('hex');
-				passwordOk = hash === user.password;
-				needUpgrade = passwordOk;
-			}
-			if (!passwordOk) {
+			if (!user.password?.startsWith('$2') || !(await bcrypt.compare(password, user.password))) {
 				return failure(AuthStatus.USER_OR_PASS_ERR);
-			}
-			// 升级旧 MD5 哈希为 bcrypt
-			if (needUpgrade) {
-				const newHash = await bcrypt.hash(password, BCRYPT_SALT_ROUNDS);
-				await repository.upgradePasswordHash([newHash, user.id]);
 			}
 			// 签发 token。允许重复登录：新 token 会覆盖 Redis 中旧 token，旧会话后续请求自然失效。
 			const token = await issueToken(user, true);

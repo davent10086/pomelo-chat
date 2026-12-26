@@ -124,7 +124,7 @@ export function useAssistantSession(
 		setLiveAgentEvents([]);
 		setAgentStreaming(true);
 		const contextMessages = [...aiHistory, userMsg];
-		const streamId = `ai-stream-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+		const streamId = `ai-stream-${Date.now()}-${crypto.randomUUID()}`;
 		streamAbort.current?.abort();
 		streamAbort.current = new AbortController();
 		activeAgentStream.current = streamId;
