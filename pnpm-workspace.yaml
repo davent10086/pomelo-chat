@@ -5,6 +5,7 @@ packages:
   - packages/*
 
 overrides:
+  'mysql2@<3.25.0': 3.27.0
   '@prisma/config@7.10.1>effect': 3.22.1
   'follow-redirects@<1.16.2': 1.16.2
   'undici@>=7 <7.30.1': 7.30.1
@@ -12,7 +13,7 @@ overrides:
   'fast-uri@>=3 <3.1.9': 3.1.9
   'qs@>=6.7 <6.16.1': 6.16.1
   '@hono/node-server@>=2 <2.1.6': 2.1.6
-  'hono@>=4 <4.13.16': 4.13.16
+  'hono@>=4 <4.13.26': 4.13.26
   'semver@>=7 <7.8.6': 7.8.6
 
 onlyBuiltDependencies:

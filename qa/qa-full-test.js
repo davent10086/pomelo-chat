@@ -323,7 +323,7 @@ const percentile = (arr, p) => {
 	const messageIdAB = recentForContext.result.messages[0]?.id;
 	if (!messageIdAB) throw new Error('No message id available for get_message_context');
 
-  const internalTools = ['get_recent_messages', 'search_messages', 'get_message_context', 'list_my_tasks', 'search_contacts', 'search_groups', 'extract_todos', 'suggest_replies', 'search_memory', 'save_memory'];
+  const internalTools = ['get_recent_messages', 'search_messages', 'get_message_context', 'list_my_tasks', 'search_contacts', 'search_groups', 'find_conversations', 'get_conversation_info', 'search_memory', 'save_memory'];
   const mcpMatrix = [];
   for (const toolName of internalTools) {
     const invalid = await post('/assistant/agent/tools/call', { name: toolName, args: null }, users.new_a.token, 10000);
@@ -334,8 +334,8 @@ const percentile = (arr, p) => {
       list_my_tasks: { status: 'open', limit: 5 },
       search_contacts: { query: users.new_b.username.slice(0, 6) },
       search_groups: { query: 'qa_group' },
-      extract_todos: { text: '今天需要确认接口文档\n明天提醒我回归测试' },
-      suggest_replies: { text: '请今天确认接口文档，可以吗？', count: 2 },
+      find_conversations: { type: 'private', limit: 5 },
+      get_conversation_info: { room: roomAB },
       search_memory: { query: 'qa-memory', limit: 5 },
       save_memory: { content: `qa-memory-${RUN_ID}`, category: 'qa' }
     }[toolName];
