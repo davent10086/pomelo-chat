@@ -778,7 +778,7 @@ export const executePomeloTool = async (
 	if (call.name === 'search_messages') {
 		args.limit ??= 20;
 		if (Array.isArray(args.rooms) && !args.room && !args.reviewQuestion)
-			args.rooms = [...new Set(args.rooms)].sort();
+			args.rooms = [...new Set<string>(args.rooms)].sort((a, b) => a.localeCompare(b));
 		else if (!args.rooms) args.room ??= context.currentRoom;
 	}
 	const key = JSON.stringify([

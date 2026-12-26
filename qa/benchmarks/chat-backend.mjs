@@ -34,6 +34,8 @@ export async function startChatBackend(root, options = {}) {
   const uploadParent = path.join(root, 'tmp', 'benchmark-uploads');
   await mkdir(uploadParent, { recursive: true });
   const uploadRoot = await mkdtemp(path.join(uploadParent, 'run-'));
+  if (path.dirname(uploadRoot) !== uploadParent || !path.basename(uploadRoot).startsWith('run-'))
+    throw new Error('Unsafe benchmark upload directory');
   const redis = new Redis(env.REDIS_URL_TEST || env.REDIS_URL || { host: env.REDIS_HOST || '127.0.0.1', port: Number(env.REDIS_PORT || 6379), password: env.REDIS_PASSWORD || undefined, db: Number(env.REDIS_DB || 0) }, { lazyConnect: true, maxRetriesPerRequest: 1 });
   const messageErrorTypes = {};
   let child;
@@ -41,6 +43,20 @@ export async function startChatBackend(root, options = {}) {
   const jwtSecret = randomUUID();
   let created = false;
   let closed = false;
+  async function dropBenchmarkDatabase() {
+    if (!created || !/^pomelo_benchmark_test_[a-f0-9]{32}$/.test(database)) return;
+    await admin?.end();
+    // Allow transient connections to leave without signalling other roles.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await manager.query('DROP DATABASE "' + database + '"');
+        return;
+      } catch (error) {
+        if (error.code !== '55006' || attempt >= 2) throw error;
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
+    }
+  }
   async function close() {
     if (closed) return;
     closed = true;
@@ -57,23 +73,10 @@ export async function startChatBackend(root, options = {}) {
       }
     } finally {
       redis.disconnect();
-      // Wait for transient connections to leave instead of signalling other roles.
       try {
-        if (created && /^pomelo_benchmark_test_[a-f0-9]{32}$/.test(database)) {
-          await admin?.end();
-          for (let attempt = 0; ; attempt++) {
-            try {
-              await manager.query('DROP DATABASE "' + database + '"');
-              break;
-            } catch (error) {
-              if (error.code !== '55006' || attempt >= 2) throw error;
-              await new Promise(resolve => setTimeout(resolve, 500));
-            }
-          }
-        }
+        await dropBenchmarkDatabase();
       } finally {
         await manager.end();
-        if (path.dirname(uploadRoot) !== uploadParent || !path.basename(uploadRoot).startsWith('run-')) throw new Error('Unsafe benchmark upload cleanup');
         await rm(uploadRoot, { recursive: true, force: true });
       }
     }

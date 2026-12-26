@@ -1,8 +1,20 @@
 // Run with writers stopped. Requires an empty, separate PostgreSQL database.
 const fs = require('node:fs');
+const path = require('node:path');
 const { Client } = require('pg');
 const mysql = require('mysql2/promise');
-const env = file => require('dotenv').parse(fs.readFileSync(file));
+function loadConfigs(source, target) {
+	const directory = fs.realpathSync(process.env.POMELO_IMPORT_DIR || path.resolve(__dirname, '..'));
+	const files = new Map();
+	for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+		if (entry.isFile() && /^[\w-][\w.-]*\.env$/i.test(entry.name))
+			files.set(entry.name, path.join(directory, entry.name));
+	}
+	if (!files.has(source) || !files.has(target) || source === target)
+		throw new Error('Specify two distinct .env filenames in the import directory');
+	const read = name => require('dotenv').parse(fs.readFileSync(files.get(name)));
+	return [read(source), read(target)];
+}
 const settings = e => ({
 	host: e.DB_HOST,
 	port: Number(e.DB_PORT),
@@ -15,13 +27,14 @@ const tables =
 		' '
 	);
 async function run() {
+	const [source, target] = loadConfigs(process.argv[2], process.argv[3]);
 	const src = await mysql.createConnection({
-		...settings(env(process.argv[2])),
+		...settings(source),
 		timezone: '+08:00',
 		supportBigNumbers: true,
 		bigNumberStrings: true
 	});
-	const dest = new Client(settings(env(process.argv[3])));
+	const dest = new Client(settings(target));
 	try {
 		await dest.connect();
 		await dest.query('BEGIN');
@@ -84,7 +97,8 @@ async function run() {
 		await dest.end();
 	}
 }
-run().catch(e => {
+module.exports = { loadConfigs };
+if (require.main === module) run().catch(e => {
 	console.error(e.code, e.message);
 	process.exitCode = 1;
 });

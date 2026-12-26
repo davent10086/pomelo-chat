@@ -8,7 +8,7 @@ export async function collectTimings(backend) {
   const records = [...byId.values()].filter(r => Number.isFinite(r.commit));
   // Worker and writer can observe commit in either order on a shared host.
   const stats = fn => {
-    const values = records.map(fn).filter(Number.isFinite).sort((a,b) => a-b);
+    const values = records.map(record => fn(record)).filter(Number.isFinite).sort((a,b) => a-b);
     const at = q => values[Math.ceil(q * values.length)-1] ?? null;
     return { count: values.length, p50: at(.5), p95: at(.95), p99: at(.99) };
   };
