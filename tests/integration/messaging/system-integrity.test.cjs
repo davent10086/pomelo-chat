@@ -284,7 +284,7 @@ const send = async (
 		ack.id
 	);
 	assert.equal((await send(ca, 'different text', 'text', 'system_durable_key')).name, 'error');
-	const bytes = Buffer.from('owned attachment'),
+	const bytes = Buffer.alloc(5 * 1024 * 1024, 'x'),
 		hash = createHash('sha256').update(bytes).digest('hex');
 	const verified = await request(
 		'/file/verify_file',

@@ -64,7 +64,7 @@ export async function uploadFile(
 ): Promise<IUploadFileRes> {
 	if (file.size <= 0 || file.size > 100 * 1024 * 1024)
 		throw new Error('文件大小需在 1B 到 100MB 之间');
-	if (!Number.isFinite(baseChunkSize) || baseChunkSize < 1 || baseChunkSize > 10)
+	if (!Number.isFinite(baseChunkSize) || baseChunkSize < 1 || baseChunkSize > 5)
 		throw new Error('分片大小无效');
 	const chunkSize = Math.floor(baseChunkSize * 1024 * 1024);
 	return new Promise((resolve, reject) => {

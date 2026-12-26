@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
 import { testApiURL, testWebOrigin } from "./endpoints";
 import { expect, request, type Page } from "@playwright/test";
 
@@ -6,7 +6,7 @@ export const createUserFactory = (
   api: import("@playwright/test").APIRequestContext,
   prefix = "browser",
 ) => {
-  const stamp = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
+  const stamp = `${Date.now()}${randomInt(1000)}`;
   return async (index: number) => {
     const username = `${prefix}_${stamp}_${index}`,
       password = `A9!${randomBytes(8).toString("hex")}`;

@@ -14,12 +14,12 @@ export default () => {
 	// 验证文件路由：验证文件是否存在或完整性
 	router.post('/verify_file', authenticateToken, file.verifyFile);
 
-	// 上传文件分片路由：处理文件分片上传，限制单个分片大小为10MB
+	// 上传文件分片路由：处理文件分片上传，客户端按 5 MiB 分片。Multer 在达到限制时即拒绝，因此多留 1 字节。
 	router.post(
 		'/upload_chunk',
 		authenticateToken,
 		multer({
-			limits: { files: 1, fields: 8, parts: 10, fieldSize: 4096, fileSize: 10 * 1024 * 1024 }
+			limits: { files: 1, fields: 8, parts: 10, fieldSize: 4096, fileSize: 5 * 1024 * 1024 + 1 }
 		}).single('chunk'),
 		file.uploadChunk
 	);
