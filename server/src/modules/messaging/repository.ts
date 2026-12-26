@@ -54,14 +54,32 @@ const maxOutboxAttempts = boundedInteger('MESSAGE_OUTBOX_MAX_ATTEMPTS', 3, 1, 10
 export const requeueFailedOutbox = (id: number): Promise<{ affectedRows: number }> => Query('UPDATE message_outbox SET failed_at = NULL, first_failure_at = NULL, attempts = 0, next_attempt_at = NOW(), claim_token = NULL, lease_until = NULL WHERE message_id = ? AND failed_at IS NOT NULL AND delivered_at IS NULL AND (lease_until IS NULL OR lease_until <= CURRENT_TIMESTAMP(3))', [id]);
 export const pruneDeliveredOutbox = (days: number): Promise<unknown> => Query('DELETE FROM message_outbox WHERE ctid IN (SELECT ctid FROM message_outbox WHERE delivered_at < NOW() - make_interval(days => (?)::int) LIMIT 1000)', [days]);
 export const countFailedOutbox = (): Promise<Array<{ total: number }>> => Query('SELECT COUNT(*) AS total FROM message_outbox WHERE delivered_at IS NULL AND failed_at IS NOT NULL');
-export const claimOutboxRows = <T = unknown>(
-	bindings: unknown,
-	executor: SqlQuery = Query
-): Promise<T> => {
-	return executor<T>(
-		'UPDATE message_outbox SET claim_token = ?, lease_until = NOW() + make_interval(secs => ?) WHERE message_id IN (?)',
-		bindings
+const availableHeads = `SELECT o.message_id, o.failed_at FROM message_outbox o
+						 WHERE o.delivered_at IS NULL AND o.next_attempt_at <= CURRENT_TIMESTAMP(3)
+						 AND (o.lease_until IS NULL OR o.lease_until <= CURRENT_TIMESTAMP(3))
+						 AND NOT EXISTS (
+						   SELECT 1 FROM message_outbox previous
+						   WHERE previous.conversation_id = o.conversation_id
+						   AND previous.delivered_at IS NULL AND previous.message_id < o.message_id
+						 ) ORDER BY o.next_attempt_at, o.message_id LIMIT ? FOR UPDATE SKIP LOCKED`;
+
+// The lock, ownership change and returned rows share a single SQL statement.
+export const claimOutboxRows = (token: string, leaseSeconds: number, limit: number) =>
+	Query<Array<{ message_id: number; failed_at: Date | null }>>(
+		`UPDATE message_outbox AS target
+		 SET claim_token = ?, lease_until = NOW() + make_interval(secs => ?)
+		 FROM (${availableHeads}) AS heads
+		 WHERE target.message_id = heads.message_id
+		 RETURNING target.message_id, target.failed_at`,
+		[token, leaseSeconds, limit]
 	);
+
+export const ownsOutboxLease = async (id: number, token: string) => {
+	const rows = await Query<Array<{ message_id: number }>>(
+		`SELECT message_id FROM message_outbox WHERE message_id = ? AND claim_token = ?
+		 AND delivered_at IS NULL AND lease_until > clock_timestamp()`, [id, token]
+	);
+	return rows.length === 1;
 };
 
 export const renewOutboxLease = <T = unknown>(
@@ -258,14 +276,7 @@ export const lockAvailableOutboxHead = <T = unknown>(
 	return executor<T>(
 		// Drive from the pending range, never from the unbounded message history.
 		// The predecessor check includes leased/backing-off heads to preserve room order.
-		`SELECT o.message_id, o.failed_at FROM message_outbox o
-						 WHERE o.delivered_at IS NULL AND o.next_attempt_at <= CURRENT_TIMESTAMP(3)
-						 AND (o.lease_until IS NULL OR o.lease_until <= CURRENT_TIMESTAMP(3))
-						 AND NOT EXISTS (
-						   SELECT 1 FROM message_outbox previous
-						   WHERE previous.conversation_id = o.conversation_id
-						   AND previous.delivered_at IS NULL AND previous.message_id < o.message_id
-						 ) ORDER BY o.next_attempt_at, o.message_id LIMIT ? FOR UPDATE SKIP LOCKED`,
+		availableHeads,
 		bindings
 	);
 };

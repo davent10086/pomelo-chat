@@ -1,6 +1,6 @@
 # Backend modular monolith
 
-The backend runs in one Node.js process. HTTP, WebSocket, SSE, migrations and background
+The backend runs as one Node.js process or separate gateway, worker and assistant roles. HTTP, WebSocket, SSE, migrations and background
 tasks keep their existing startup and shutdown behavior. Modules communicate through
 ordinary function calls; this refactor introduces no additional services or databases.
 
@@ -13,7 +13,7 @@ PostgreSQL schema and optional vector DDL live under infrastructure/database. In
 | --- | --- | --- |
 | identity | Users, passwords, JWT and session verification | user |
 | social | Contacts, friend groups, groups, membership and room access | friend, friend_group, group_chat, group_members |
-| messaging | Messages, conversations, read cursors, attachment references and outbox | message, conversation, conversation_read, message_statistics, message_attachment, message_outbox |
+| messaging | Messages, conversations, read cursors, attachment references and outbox | message, conversation, conversation_read, message_statistics, message_attachment, message_outbox, message_recall_outbox, message_embedding |
 | files | Upload sessions, filesystem operations, metadata and ownership | file_metadata |
 | rtc | Call state, transitions, participant rules and LiveKit integration | Redis call state |
 | assistant | Main Agent, tool preprocessing, confirmation actions, tasks, memory and MCP | assistant_action, assistant_task, assistant_memory, mcp_audit_log |
@@ -27,7 +27,12 @@ join tables without composing many separate queries; they never perform business
 
 ## Calls and adapters
 
-- Import another module through `public.ts` or `contracts.ts`, never its implementation files.
+The type-only workspace package `@pomelo/contracts` defines room targets, read receipts,
+read cursor requests and WebSocket control frames. Validate untrusted input at runtime.
+Keep database rows, authentication and UI-only state outside this package.
+
+- Import another module through its root `public.ts`, `contracts.ts`, `public/` or `contracts/`.
+  Runtime imports through contracts count towards cycles. Use `import type` for types.
 - Business use cases take actor identities and explicit input DTOs. They return `Outcome`
   values containing the existing business code and data. They never receive Express objects.
 - HTTP adapters select body/query/path inputs and serialize outcomes. SSE adapters own
@@ -100,7 +105,16 @@ committed idempotent retries can still resolve. Confirmed assistant messages use
 Clients retain their message IDs and apply bounded backoff when admission is refused.
 
 The Outbox worker preserves flush requests received during an in-flight drain, avoiding a lost
-wakeup that would otherwise delay new messages until the next poll. Delivery receipts bind a
+wakeup that would otherwise delay new messages until the next poll. One atomic SQL statement
+claims at most one eligible head per conversation and only as many heads as there are free
+slots. Leased and backing-off heads still block their successors. Every side effect checks
+ownership by message ID and token. Heartbeats extend leases independently. When at least
+half the slots are busy, an all-role writer can wake peers through Redis at most every 50 ms.
+SQL polling remains the fallback.
+
+Realtime gateways serialize authorization and transmission of sequence-bearing messages
+per room. A late sequence or a gap requests history replay. On overflow of the 128-frame
+room queue, local sockets reconnect and recover from history. Delivery receipts bind a
 single-use challenge to the receiving socket; they measure client parsing, separately from
 user read cursors. Receipt state has fixed bounds and expiry. The opt-in /internal/metrics
 endpoint requires METRICS_TOKEN as a bearer token; metrics contain no user or room labels.
@@ -108,8 +122,16 @@ Operational defaults are documented in ../README.md and server/.env.example.
 
 Run `pnpm --filter pomelo-chat-server test:architecture`. The TypeScript AST check rejects
 module-internal cross imports, transport dependencies in business code, writes to another
-module's tables, SQL execution outside repositories, lower-layer reverse imports and module
-cycles. It runs in CI and `test:all`.
+module's tables, SQL outside data access layers, lower-layer reverse imports and runtime cycles.
+It runs in CI and `test:all`. Files over 500 lines produce advisory warnings only.
+
+- Keep writes in `repository.ts`, `*.repository.ts` or a module's `repositories/` directory.
+  Register each DDL table once in [ownership.json](architecture/ownership.json).
+  Messaging owns embedding rows. Only the maintenance CLI indexes production messages. Online retrieval embeds the search term only.
+- Use `*.query.ts`, module-level `queries/` or shared `read-models/` for read-only SQL and Prisma.
+- Use `transport/`, `*.http.ts`, `*.socket.ts` or `*.middleware.ts` for new transport adapters.
+- Static checks cover recognizable imports, SQL literals and ORM calls. Dynamic SQL and
+  runtime authorization still require review and behavioral tests.
 
 Behavior regressions use actual isolated PostgreSQL/Redis targets and deterministic model stubs.
 Use `node server/scripts/run-isolated-tests.js backend`, `system`, `migrations` or `browser`.

@@ -238,3 +238,19 @@ test('an available room is not preloaded or exposed as a send target', async t =
 	assert.deepEqual(reads.mock.calls.map(call => call.arguments[1].name), ['search_messages']);
 	assert.equal(sends.mock.callCount(), 0);
 });
+
+test('maintenance batch preserves model and room scope and rejects incomplete or cancelled work', async t => {
+	const { indexBatch } = serverRequire('./src/modules/messaging/indexing');
+	const repository = serverRequire('./src/modules/messaging/repositories/embedding.repository');
+	const row = { id: 17, content: '会议时间' };
+	const reads = t.mock.method(repository, 'pendingMessages', async () => [row]);
+	const writes = t.mock.method(repository, 'storeEmbedding', async () => {});
+	const embed = t.mock.fn(async () => ['[1]']);
+	assert.equal(await indexBatch('m', embed, 'a'), 1);
+	assert.deepEqual(reads.mock.calls[0].arguments, ['m', 'a']);
+	assert.deepEqual(embed.mock.calls[0].arguments[0], [row.content]);
+	assert.deepEqual(writes.mock.calls[0].arguments, ['m', row, '[1]']);
+	await assert.rejects(indexBatch('m', async () => [], 'a'), /Incomplete/);
+	await assert.rejects(indexBatch('m', embed, 'a', AbortSignal.abort()), {name:'AbortError'});
+	assert.equal(writes.mock.callCount(), 1);
+});

@@ -10,6 +10,8 @@ const { initDatabase, closeDatabase } = require('../src/infrastructure/database'
 const { Query } = require('../src/infrastructure/database-query');
 const { better_chat } = require('../src/infrastructure/redis');
 const { executePomeloTool } = require('../src/modules/assistant/tools/pomelo-tools');
+const { indexBatch } = require('../src/modules/messaging/indexing');
+const { embeddingModel, embedTexts } = require('../src/modules/assistant/embeddings');
 const room = 'group_' + randomUUID();
 async function run() {
 	await initDatabase();
@@ -41,6 +43,7 @@ async function run() {
 			executePomeloTool({ userId }, { name: 'search_messages', args: { room, query, semantic } });
 		const question = '项目会议几点开始';
 		assert.equal((await search(question, false)).matches.length, 0);
+		assert.equal(await indexBatch(embeddingModel, embedTexts, room), 1);
 		const result = await search(question, true);
 		assert.equal(result.retrieval, 'hybrid');
 		assert.equal(result.matches[0]?.id, id);

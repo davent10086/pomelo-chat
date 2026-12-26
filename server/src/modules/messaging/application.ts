@@ -1,3 +1,4 @@
+import type { MarkReadRequest, MarkReadResult } from '@pomelo/contracts';
 export interface GetHistoryInput {
 	room?: unknown;
 	type?: unknown;
@@ -6,11 +7,7 @@ export interface GetHistoryInput {
 	afterSeq?: unknown;
 	afterEvent?: unknown;
 }
-export interface MarkReadInput {
-	room?: unknown;
-	type?: unknown;
-	roomSeq?: unknown;
-}
+export type MarkReadInput = Partial<Record<keyof MarkReadRequest, unknown>>;
 import * as readModel from '../../read-models/messaging';
 import type { Actor } from '../../shared/actor';
 import { success, failure, type Outcome } from '../../shared/outcome';
@@ -121,7 +118,7 @@ export const markRead = async (actor: Actor, parameters: MarkReadInput): Promise
 		const authorized = await authorizeChatRoom(actor.id, room, type);
 		if (!authorized) return failure(CommonStatus.UNAUTHORIZED);
 		const actualSeq = await markRoomRead(actor.id, room, type, roomSeq);
-		return success({ room, read: true, roomSeq: actualSeq });
+		return success({ room, read: true, roomSeq: actualSeq } satisfies MarkReadResult);
 	} catch (err: unknown) {
 		const message = err instanceof Error ? err.message : String(err);
 		console.error('[message] markRead error:', message);

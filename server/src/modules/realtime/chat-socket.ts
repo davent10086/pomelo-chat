@@ -1,10 +1,11 @@
+import type { AckFrame, HistoryFrame } from '@pomelo/contracts';
 import type { RawData, WebSocket } from 'ws';
 import type { Request } from 'express';
 import { verifyTokenWithSession } from '../identity/public';
 import { registerSessionSocket, validateSessionSocket } from './session-sockets';
 import { authorizeChatRoom } from '../social/public';
 import { fetchHistoryMessages } from '../messaging/public';
-import { writeAndSend } from '../messaging/public';
+import { enqueueRoomWrite, writeAndSend } from '../messaging/public';
 import { ChatRooms, joinRoomFanout, sendFrame } from './message-delivery';
 import { acknowledgeDelivery } from './delivery-observation';
 import { admitChatSocket } from './chat-admission';
@@ -14,7 +15,6 @@ import {
 	normalizeFileName,
 	isMediaType,
 	isChatType,
-	enqueueRoomWrite,
 	MAX_MESSAGE_LENGTH,
 	HISTORY_PAGE_SIZE,
 	type IncomingMessage,
@@ -202,7 +202,7 @@ export const connectChat = async (ws: WebSocket, req: Request): Promise<void> =>
 					id: outbound.id,
 					client_msg_id: outbound.client_msg_id,
 					room_seq: outbound.room_seq
-				});
+				} satisfies AckFrame);
 			} catch (err: unknown) {
 				if (err instanceof MessageOverloadError) {
 					sendFrame(ws, {
@@ -262,7 +262,7 @@ export const connectChat = async (ws: WebSocket, req: Request): Promise<void> =>
 			messages: history?.messages || [],
 			hasMore: history?.hasMore,
 			nextBeforeId: history?.nextBeforeId
-		});
+		} satisfies HistoryFrame<unknown>);
 	} catch (err: unknown) {
 		const message = err instanceof Error ? err.message : String(err);
 		console.error('[message] connectChat error:', message);

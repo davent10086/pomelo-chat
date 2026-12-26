@@ -7,7 +7,6 @@ const { EventEmitter } = require('node:events');
 const { spawnSync } = require('node:child_process');
 const repository = require('../../server/src/modules/messaging/repository');
 const social = require('../../server/src/modules/social/repository');
-const queries = require('../../server/src/infrastructure/database-query');
 const { renderMessageMetrics } = require('../../server/src/infrastructure/message-metrics');
 const { better_chat } = require('../../server/src/infrastructure/redis');
 const { MessageOutboxWorker } = require('../../server/src/modules/messaging/outbox');
@@ -158,25 +157,47 @@ test('late async fanout and equal-sequence retries do not regress a socket', asy
   const message = { id: 1, room_seq: 1, sender_id: 1, content: 'first' };
   const first = delivery.sendLocalRoom('ordered', message);
   await tick();
+  const second = delivery.sendLocalRoom('ordered', { ...message, id: 2, room_seq: 2 });
+  await tick();
+  assert.equal(calls, 1, 'the second authorization must wait for the first');
+  const other = socket('other', 'group');
+  await delivery.sendLocalRoom('other', message);
+  assert.equal(other.frames.length, 1, 'independent rooms can make progress');
+  release(); await Promise.all([first, second]);
   await delivery.sendLocalRoom('ordered', { ...message, id: 2, room_seq: 2 });
-  release(); await first;
-  await delivery.sendLocalRoom('ordered', { ...message, id: 2, room_seq: 2 });
-  assert.deepEqual(ws.frames.filter(frame => frame.room_seq).map(frame => frame.room_seq), [2]);
+  assert.deepEqual(ws.frames.filter(frame => frame.room_seq).map(frame => frame.room_seq), [1, 2]);
+  assert.equal(ws.frames.length, 2);
+  await delivery.sendLocalRoom('ordered', message);
+  assert.equal(ws.frames.length, 3);
   assert.deepEqual(ws.frames.filter(frame => frame.name === 'resync').map(frame => frame.fromSeq), [0], 'late lower sequence triggers recovery from before the gap');
+});
+
+test('fanout queue overflow closes the slow room and a fresh socket can recover', async t => {
+  cleanRooms(t);
+  patch(t, social, { findAccessibleGroupRoom: async () => [{ id: 10 }] });
+  const ws = socket('backlog', 'group');
+  const send = n => delivery.sendLocalRoom('backlog', { id: n, room_seq: n, sender_id: 1, content: 'test' });
+  const before = metric('pomelo_room_backlog_reconnect_total');
+  await Promise.all(Array.from({length:129}, (_, i) => send(i+1)));
+  assert.equal(ws.closeCode, 1013);
+  assert.equal(metric('pomelo_room_backlog_reconnect_total'), before+1);
+  const fresh = socket('backlog', 'group');
+  await send(130);
+  assert.equal(fresh.frames[0].room_seq, 130);
 });
 
 function fakeOutbox(t) {
   let taken = false, token, owns = true;
   const state = { renewals: 0, completions: 0, retries: 0, completeAffected: 1 };
-  patch(t, queries, { withTransaction: async fn => fn() });
   patch(t, repository, {
-    lockAvailableOutboxHead: async () => { if (taken) return []; taken = true; return [{ message_id: 1 }]; },
-    claimOutboxRows: async ([value]) => { token = value; return { affectedRows: 1 }; },
+    claimOutboxRows: async value => { if (taken) return []; token = value; taken = true; return [{ message_id: 1 }]; },
+    ownsOutboxLease: async () => owns,
     renewOutboxLease: async (_args) => { state.renewals++; return { affectedRows: owns ? 1 : 0 }; },
     completeOutboxClaim: async () => { state.completions++; return { affectedRows: state.completeAffected }; },
     retryOutboxClaim: async ([, value]) => { assert.equal(value, token); state.retries++; return { affectedRows: owns ? 1 : 0 }; }
   });
   state.lose = () => { owns = false; };
+  state.resetClaim = () => { taken = false; };
   return state;
 }
 
@@ -194,6 +215,22 @@ test('lost lease aborts paused delivery and never counts a stale completion', as
   release(); await tick(); await worker.stop();
   assert.equal(sends, 0); assert.equal(state.completions, 0); assert.equal(state.retries, 1);
   assert.equal(metric('pomelo_outbox_dispatch_completed_total'), before);
+});
+
+test('ownership replacement blocks a side effect before the next heartbeat', async t => {
+  const state = fakeOutbox(t);
+  let sent = false;
+  const worker = new MessageOutboxWorker(async (_id, context) => {
+    await context.assertLease();
+    state.lose();
+    await context.assertLease();
+    sent = true;
+  });
+  worker.start(); await worker.flush(); await worker.stop();
+  assert.equal(sent, false);
+  assert.equal(state.renewals, 1);
+  assert.equal(state.completions, 0);
+  assert.equal(state.retries, 1);
 });
 
 test('zero-row completion is not success', async t => {
@@ -215,9 +252,7 @@ test('renewal failure fails closed before the handler; stop aborts a pending han
   assert.equal(sends, 0); assert.equal(state.completions, 0);
   repository.renewOutboxLease = renew;
   // The next worker has an independent claim fixture.
-  repository.lockAvailableOutboxHead = async () => [];
-  let once = false;
-  repository.lockAvailableOutboxHead = async () => { if (once) return []; once = true; return [{ message_id: 1 }]; };
+  state.resetClaim();
   let release, entered;
   const gate = new Promise(resolve => { release = resolve; });
   const started = new Promise(resolve => { entered = resolve; });
@@ -254,7 +289,7 @@ test('delivery timeout and stop cancel pending work, with no effects after the g
 });
 
 test('shutdown is bounded even if SQL claim never returns', async t => {
-  patch(t, queries, { withTransaction: () => new Promise(() => {}) });
+  patch(t, repository, { claimOutboxRows: () => new Promise(() => {}) });
   const worker = new MessageOutboxWorker(async () => {}, { shutdownTimeoutMs: 20 });
   worker.start(); void worker.flush(); await worker.stop();
 });

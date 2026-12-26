@@ -105,7 +105,7 @@ pnpm build:desktop
 docker compose up --build -d
 ```
 
-网页入口为 `http://localhost:8080`。Compose 启动 PostgreSQL、Redis、后端和网页，未包含 LiveKit。设置 `DASHSCOPE_API_KEY` 和 `AI_VECTOR_SEARCH=true` 可启用千问语义检索。详见[数据库迁移与向量索引](server/prisma/README.md)。互联网部署需配置 HTTPS/WSS、实际 `CORS_ORIGINS`，并仅在可信反向代理后设置 `TRUST_PROXY`。
+网页入口为 `http://localhost:8080`。Compose 启动 PostgreSQL、Redis、后端和网页，未包含 LiveKit。设置 `DASHSCOPE_API_KEY` 和 `AI_VECTOR_SEARCH=true` 可启用千问语义检索。请在 server 目录执行 `pnpm db:index` 为历史和新增消息建立索引，在线查询不会自动补索引。详见[数据库迁移与向量索引](server/prisma/README.md)。互联网部署需配置 HTTPS/WSS、实际 `CORS_ORIGINS`，并仅在可信反向代理后设置 `TRUST_PROXY`。
 
 - `/api/chat/v1/health` 检查进程存活；`/api/chat/v1/ready` 检查 PostgreSQL 和 Redis。
 - 附件默认保存在 `server/uploads`；`UPLOAD_ROOT` 相对路径以 `server` 为基准。多实例需共享附件目录。升级时应保留原目录配置。

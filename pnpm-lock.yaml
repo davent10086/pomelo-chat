@@ -59,6 +59,9 @@ importers:
         specifier: ^3.0.2
         version: 3.0.2
     devDependencies:
+      '@pomelo/contracts':
+        specifier: workspace:*
+        version: link:../packages/contracts
       '@types/node':
         specifier: ^18.15.11
         version: 18.19.130
@@ -116,6 +119,8 @@ importers:
       electron-builder:
         specifier: ^26.15.3
         version: 26.15.3(electron-builder-squirrel-windows@26.15.3)
+
+  packages/contracts: {}
 
   server:
     dependencies:
@@ -186,6 +191,9 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@pomelo/contracts':
+        specifier: workspace:*
+        version: link:../packages/contracts
       '@types/bcrypt':
         specifier: ^5.0.2
         version: 5.0.2

@@ -66,8 +66,8 @@ test('variable-height long history stays virtualized and preserves the viewport 
   try {
     await login(page, a, room);
     await expect(page.locator('[data-message-index]').filter({ hasText: 'perf-row-4999' })).toBeVisible();
-    await page.locator('[data-message-index]').first().evaluate(element => {
-      const container = element.parentElement!.parentElement!;
+    // Resolve the persistent scroll container before evaluation. Virtual rows can detach during measurement.
+    await page.locator('[data-message-index]').first().locator('xpath=../..').evaluate(container => {
       container.dispatchEvent(new WheelEvent('wheel'));
       container.scrollTop = container.scrollHeight / 2;
     });

@@ -1,0 +1,35 @@
+{
+  "identity": [
+    "user"
+  ],
+  "social": [
+    "friend",
+    "friend_group",
+    "group_chat",
+    "group_members"
+  ],
+  "messaging": [
+    "message",
+    "conversation",
+    "conversation_read",
+    "message_statistics",
+    "message_outbox",
+    "message_recall_outbox",
+    "message_attachment",
+    "message_embedding"
+  ],
+  "files": [
+    "file_metadata"
+  ],
+  "assistant": [
+    "assistant_action",
+    "assistant_task",
+    "assistant_memory",
+    "mcp_audit_log"
+  ],
+  "rtc": [],
+  "realtime": [],
+  "infrastructure": [
+    "schema_migrations"
+  ]
+}

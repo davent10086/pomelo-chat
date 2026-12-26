@@ -263,6 +263,7 @@ model message_statistics {
 }
 
 model schema_migrations {
+  checksum   String?   @db.VarChar(64)
   id         String    @id @db.VarChar(128)
   applied_at DateTime? @default(dbgenerated("CURRENT_TIMESTAMP")) @db.Timestamptz(3)
 }

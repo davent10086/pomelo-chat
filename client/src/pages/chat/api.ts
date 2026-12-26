@@ -1,3 +1,4 @@
+import type { RoomTarget, MarkReadRequest, MarkReadResult } from '@pomelo/contracts';
 import { IMessageListItem } from '@/components/ChatTool/type';
 import { IMessageItem } from '@/components/MessageShow/type';
 import Request from '@/utils/request';
@@ -8,9 +9,7 @@ export const getChatList = async (signal?: AbortSignal) => {
 	return res.data;
 };
 
-export const getChatHistory = async (params: {
-	room: string;
-	type: 'private' | 'group';
+export const getChatHistory = async (params: RoomTarget & {
 	beforeId?: number;
 	limit?: number;
 }) => {
@@ -22,11 +21,7 @@ export const getChatHistory = async (params: {
 	return res.data;
 };
 
-export const markChatRead = async (data: {
-	room: string;
-	type: 'private' | 'group';
-	roomSeq?: number;
-}) => {
-	const res = await Request.post<typeof data, { room: string; read: boolean; roomSeq?: number }>('message/read', data);
+export const markChatRead = async (data: MarkReadRequest) => {
+	const res = await Request.post<MarkReadRequest, MarkReadResult>('message/read', data);
 	return res.data;
 };

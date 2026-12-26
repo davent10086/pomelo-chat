@@ -1,4 +1,5 @@
 import { runsDelivery, servesChat } from '../../shared/process-role';
+import { countMessageMetric } from '../../infrastructure/message-metrics';
 import * as readModel from '../../read-models/realtime';
 import type { WebSocket } from 'ws';
 import { better_chat } from '../../infrastructure/redis';
@@ -45,7 +46,30 @@ export const sendFrame = (ws: WebSocket, frame: unknown): void => {
 	}
 };
 
-export const sendLocalRoom = async (
+// Redis callbacks can overlap while checking membership. Serialize data
+// frames per room so an older check cannot finish behind a newer sequence.
+const roomTails = new Map<string, { tail: Promise<void>; pending: number }>();
+export const sendLocalRoom = async (...args: Parameters<typeof dispatchLocalRoom>): Promise<void> => {
+	const [room, frame] = args;
+	if ('name' in frame || frame.room_seq === undefined) return dispatchLocalRoom(...args);
+	const lane = roomTails.get(room) ?? { tail: Promise.resolve(), pending: 0 };
+	if (lane.pending >= 128) {
+		countMessageMetric('pomelo_room_backlog_reconnect_total');
+		for (const { ws } of Object.values(ChatRooms[room] || {}))
+			if (ws.readyState === 1) ws.close(1013, 'room backlog, reconnect for history');
+		return;
+	}
+	lane.pending++;
+	roomTails.set(room, lane);
+	const task = lane.tail.then(() => dispatchLocalRoom(...args));
+	lane.tail = task.catch(() => undefined);
+	try { await task; }
+	finally {
+		if (!--lane.pending) roomTails.delete(room);
+	}
+};
+
+const dispatchLocalRoom = async (
 	room: string,
 	message: OutboundMessage | ReadReceiptFrame | MessageUpdatedFrame | ResyncFrame,
 	persistedAt?: number,
@@ -88,11 +112,16 @@ export const sendLocalRoom = async (
 				const sequence = !('name' in message) ? message.room_seq : undefined;
 				const previous = lastDeliveredSequence.get(ws);
 				if (sequence !== undefined && previous !== undefined && sequence <= previous) {
-					if (sequence < previous) sendFrame(ws, { name: 'resync', fromSeq: Math.max(0, sequence - 1) });
+					if (sequence < previous) {
+						countMessageMetric('pomelo_room_late_sequence_total');
+						sendFrame(ws, { name: 'resync', fromSeq: Math.max(0, sequence - 1) });
+					}
 					return;
 				}
-				if (sequence !== undefined && previous !== undefined && sequence > previous + 1)
+				if (sequence !== undefined && previous !== undefined && sequence > previous + 1) {
+					countMessageMetric('pomelo_room_sequence_gap_total');
 					sendFrame(ws, { name: 'resync', fromSeq: previous });
+				}
 				const receipt =
 					!('name' in message) && message.id && String(message.sender_id) !== String(userId)
 						? trackDelivery(ws, persistedAt)
@@ -287,7 +316,7 @@ export const startMessageDelivery = async () => {
 	});
 
 	enableMessageOutbox();
-	if (!servesChat) await startOutboxWakeups();
+	await startOutboxWakeups();
 };
 export const stopMessageDelivery = async () => {
 	await Promise.all([stopRecallDelivery(), stopMessageOutbox()]);

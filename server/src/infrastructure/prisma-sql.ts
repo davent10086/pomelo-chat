@@ -105,7 +105,7 @@ export const executeSql = async <T>(
 	bindings?: unknown
 ): Promise<T> => {
 	const sql = bindSql(text, bindings);
-	if (/^\s*(SELECT|SHOW|EXPLAIN)\b/i.test(text))
+	if (/^\s*(SELECT|SHOW|EXPLAIN)\b/i.test(text) || /^\s*UPDATE\b[\s\S]*\bRETURNING\b/i.test(text))
 		return normalizeDatabaseValue(await client.$queryRaw(sql)) as T;
 	if (
 		/^\s*INSERT INTO (conversation|conversation_read|message_statistics|file_metadata|mcp_audit_log|message|friend|friend_group|group_chat|group_members|assistant_task|assistant_memory|"user"|user)(?:\s|\()/i.test(

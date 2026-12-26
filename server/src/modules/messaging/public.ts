@@ -13,3 +13,4 @@ export {
 	startOutboxWakeups,
 	flushMessageOutbox
 } from './outbox';
+export { enqueueRoomWrite } from './room-write-queue';

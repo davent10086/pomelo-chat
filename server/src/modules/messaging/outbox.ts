@@ -2,7 +2,6 @@ import { better_chat } from '../../infrastructure/redis';
 import { runsDelivery } from '../../shared/process-role';
 import * as repository from './repository';
 import { randomUUID } from 'crypto';
-import { withTransaction } from '../../infrastructure/database-query';
 import { countMessageMetric, setMessageGauge } from '../../infrastructure/message-metrics';
 import { boundedInteger } from '../../shared/validation';
 import type { OutboxDeliveryContext } from './contracts';
@@ -14,7 +13,8 @@ export interface OutboxQueue {
 	name: string;
 	pollMs: number;
 	concurrency: number;
-	claimNext: (token: string, leaseSeconds: number) => Promise<number | { id: number; recoverFromHistory: boolean } | undefined>;
+	claimNext: (token: string, leaseSeconds: number, limit: number) => Promise<number | { id: number; recoverFromHistory: boolean }[] | undefined>;
+	owns?: (id: number, token: string) => Promise<boolean>;
 	renew: (id: number, token: string, leaseSeconds: number) => Promise<WriteResult>;
 	complete: (id: number, token: string) => Promise<WriteResult>;
 	retry: (id: number, token: string) => Promise<unknown>;
@@ -25,12 +25,11 @@ const messageQueue: OutboxQueue = {
 	name: 'outbox',
 	pollMs: 2000,
 	concurrency: 8,
-	claimNext: (token, leaseSeconds) => withTransaction(async query => {
-		const [pending] = await repository.lockAvailableOutboxHead<Array<{ message_id: number; failed_at: Date | null }>>([1], query);
-		if (!pending) return;
-		await repository.claimOutboxRows([token, leaseSeconds, [pending.message_id]], query);
-		return { id: pending.message_id, recoverFromHistory: !!pending.failed_at };
-	}),
+	claimNext: async (token, leaseSeconds, limit) => {
+		const pending = await repository.claimOutboxRows(token, leaseSeconds, limit);
+		return pending.map(row => ({ id: row.message_id, recoverFromHistory: !!row.failed_at }));
+	},
+	owns: (id, token) => repository.ownsOutboxLease(id, token),
 	renew: (id, token, leaseSeconds) => repository.renewOutboxLease([leaseSeconds, id, token]),
 	complete: (id, token) => repository.completeOutboxClaim([id, token]),
 	retry: (id, token) => repository.retryOutboxClaim([id, token]),
@@ -61,10 +60,14 @@ const bounded = async (work: Promise<unknown>, milliseconds: number): Promise<vo
 export class MessageOutboxWorker {
 	private active = false;
 	private lastPoll = 0;
+	needsHelp() {
+		return this.active && this.controllers.size >= Math.ceil(this.queue.concurrency / 2);
+	}
 	isHealthy() {
 		return this.active && Date.now() - this.lastPoll < this.deliveryTimeoutMs + 10000;
 	}
 	private inFlight?: Promise<void>;
+	private wake?: () => void;
 	private requested = false;
 	private nextMaintenance = Date.now() + 60000;
 	private timer?: ReturnType<typeof setInterval>;
@@ -95,6 +98,7 @@ export class MessageOutboxWorker {
 	flush(): Promise<void> {
 		if (!this.active) return Promise.resolve();
 		this.requested = true;
+		this.wake?.();
 		if (this.inFlight) return this.inFlight;
 		this.inFlight = this.drainRequested().finally(() => {
 			this.inFlight = undefined;
@@ -112,38 +116,51 @@ export class MessageOutboxWorker {
 		} while (this.active && this.requested);
 	}
 
-	private async drain(): Promise<void> {
-		if (this.queue.maintain && Date.now() >= this.nextMaintenance) {
+	private async maintain(): Promise<void> {
+		if (this.queue.maintain) {
 			this.nextMaintenance = Date.now() + 60000;
 			try {
 				await this.queue.maintain();
 			} catch (error) { console.error(`[message:${this.queue.name}] maintenance:`, error); }
 		}
-		// Probe once for idle queues. Each claimed room can open another
-		// lane before delivery starts, up to the configured concurrency.
-		await this.drainLane(this.queue.concurrency);
 	}
 
-	private async drainLane(remaining: number): Promise<void> {
-		let next: Promise<void> | undefined;
+	private async drain(): Promise<void> {
+		// One claimant per worker. A completion can expose the next head of
+		// that room, while an unrelated write can wake us during a slow job.
+		const jobs = new Set<Promise<void>>();
 		try {
 			while (this.active) {
-				const token = randomUUID();
-				const claim = await this.queue.claimNext(token, LEASE_SECONDS);
-				this.lastPoll = Date.now();
-				setMessageGauge(`pomelo_${this.queue.name}_last_poll_seconds`, this.lastPoll / 1000);
-				if (claim === undefined) break;
-				if (!next && remaining > 1)
-					next = this.drainLane(remaining - 1).finally(() => { next = undefined; });
-				const { id, recoverFromHistory } = typeof claim === 'number'
-					? { id: claim, recoverFromHistory: false }
-					: claim;
-				await this.deliverClaim(id, token, recoverFromHistory);
+				if (this.queue.maintain && Date.now() >= this.nextMaintenance) {
+					await this.maintain();
+					if (!this.active) break;
+				}
+				const free = this.queue.concurrency - jobs.size;
+				if (free > 0) {
+					this.requested = false;
+					const token = randomUUID();
+					const result = await this.queue.claimNext(token, LEASE_SECONDS, free);
+					this.lastPoll = Date.now();
+					setMessageGauge(`pomelo_${this.queue.name}_last_poll_seconds`, this.lastPoll / 1000);
+					const claims = typeof result === 'number' ? [{ id: result, recoverFromHistory: false }] : result ?? [];
+					for (const claim of claims) {
+						const job = this.deliverClaim(claim.id, token, claim.recoverFromHistory).finally(() => {
+							jobs.delete(job);
+							this.requested = true;
+							this.wake?.();
+						});
+						jobs.add(job);
+					}
+					if (!jobs.size && !this.requested) break;
+					if (this.requested || typeof result === 'number' || claims.length === free) continue;
+				}
+				if (this.active) await new Promise<void>(resolve => { this.wake = resolve; });
+				this.wake = undefined;
 			}
 		} catch (error) {
 			console.error(`[message:${this.queue.name}] recovery failed:`, error);
 		} finally {
-			await next;
+			await Promise.all(jobs);
 		}
 	}
 
@@ -162,7 +179,7 @@ export class MessageOutboxWorker {
 			if (performance.now() >= deadline) loseLease();
 			controller.signal.throwIfAborted();
 		};
-		const assertLease = (): Promise<void> => {
+		const renewLease = (): Promise<void> => {
 			checkActive();
 			return (renewal ||= (async () => {
 				const started = performance.now();
@@ -181,6 +198,19 @@ export class MessageOutboxWorker {
 				renewal = undefined;
 			}));
 		};
+		// Keep the heartbeat independent. A read fence before each external
+		// side effect checks ownership without extending the local deadline.
+		const assertLease = async (): Promise<void> => {
+			checkActive();
+			if (!this.queue.owns) return renewLease();
+			try {
+				if (!(await this.queue.owns(id, token))) throw loseLease();
+				checkActive();
+			} catch (error) {
+				controller.abort(error);
+				throw error;
+			}
+		};
 		let onAbort: () => void = () => undefined;
 		const aborted = new Promise<never>((_resolve, reject) => {
 			onAbort = () => reject(controller.signal.reason);
@@ -193,7 +223,7 @@ export class MessageOutboxWorker {
 		const heartbeat = setInterval(
 			() => {
 				void Promise.resolve()
-					.then(assertLease)
+					.then(renewLease)
 					.catch(error => controller.abort(error));
 			},
 			(LEASE_SECONDS * 1000) / 3
@@ -203,9 +233,10 @@ export class MessageOutboxWorker {
 			await Promise.race([
 				aborted,
 				(async () => {
-					await assertLease();
+					await renewLease();
 					await this.deliver(id, { signal: controller.signal, checkActive, assertLease, recoverFromHistory });
-					await assertLease();
+					// Completion itself is fenced by token and unexpired lease.
+					checkActive();
 					const result = await this.queue.complete(id, token);
 					if (result.affectedRows !== 1) throw loseLease();
 					if (recoverFromHistory) countMessageMetric('pomelo_outbox_history_recovery_total');
@@ -245,11 +276,22 @@ export const startMessageOutbox = (handler: DeliveryHandler): void => {
 };
 export const enableMessageOutbox = (): void => worker?.start();
 const wakeChannel = (process.env.REDIS_KEY_PREFIX || '') + 'pomelo:outbox:wake';
+const wakeSource = randomUUID();
+let nextPeerWake = 0;
 let wakeSubscriber: ReturnType<typeof better_chat.duplicate> | undefined;
 
 // Wake-ups only reduce latency. SQL polling still recovers missed notifications.
 export const flushMessageOutbox = async (): Promise<void> => {
-	if (worker) return worker.flush();
+	if (worker) {
+		// All-role instances otherwise leave their peers idle until the 2s poll.
+		// Share load only under contention, at most 20 notifications/s per writer.
+		const now = performance.now();
+		if (worker.needsHelp() && now >= nextPeerWake && better_chat.status === 'ready') {
+			nextPeerWake = now + 50;
+			void better_chat.publish(wakeChannel, wakeSource).catch(() => countMessageMetric('pomelo_outbox_wake_errors_total'));
+		}
+		return worker.flush();
+	}
 	if (!runsDelivery && better_chat.status === 'ready')
 		await better_chat.publish(wakeChannel, '1').catch(() => countMessageMetric('pomelo_outbox_wake_errors_total'));
 };
@@ -257,7 +299,7 @@ export const startOutboxWakeups = async () => {
 	if (wakeSubscriber) return;
 	wakeSubscriber = better_chat.duplicate();
 	wakeSubscriber.on('error', error => console.error('[outbox] wake subscriber:', error.message));
-	wakeSubscriber.on('message', () => void worker?.flush());
+	wakeSubscriber.on('message', (_channel, source) => { if (source !== wakeSource) void worker?.flush(); });
 	await wakeSubscriber.subscribe(wakeChannel);
 	void worker?.flush();
 };

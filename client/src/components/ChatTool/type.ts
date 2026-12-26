@@ -21,7 +21,8 @@ export interface IGroupMember {
  * 组件中用到的其它类型定义
  */
 // 消息类型目前分为 text(文本),image(图片),video(视频),file(文件) —— 在 client\src\components\ChatContainer\type.ts 中也被引用
-export type MessageType = 'text' | 'image' | 'video' | 'file';
+export type { MediaType as MessageType } from '@pomelo/contracts';
+import type { MediaType as MessageType } from '@pomelo/contracts';
 // 发送消息的类型 —— 在 client\src\pages\chat\index.tsx 中也被引用
 export interface ISendMessage {
 	fileName?: string;

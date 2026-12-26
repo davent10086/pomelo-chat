@@ -1,3 +1,4 @@
+import { enqueueRoomWrite } from './room-write-queue';
 import * as repository from './repository';
 import { withTransaction } from '../../infrastructure/database-query';
 import { formatBytes } from '../../shared/format';
@@ -8,7 +9,6 @@ import { authorizeChatRoom } from '../social/public';
 import {
 	MAX_MESSAGE_LENGTH,
 	normalizeFileName,
-	enqueueRoomWrite,
 	type HistoryMessageRow,
 	type ChatType,
 	type InsertMessage,

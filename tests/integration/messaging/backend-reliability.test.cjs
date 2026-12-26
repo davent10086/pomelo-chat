@@ -460,6 +460,17 @@ async function main() {
 	const explain=plan.map(row=>row['QUERY PLAN']).join('\n');
 	assert.match(explain,/idx_outbox_pending/);
 	assert.doesNotMatch(explain,/on message\b/i,'claim never scans historical message rows');
+	const sibling = await insertMessage(eligibleRoom, 'next in eligible room');
+	const independent = await insertMessage(await makeGroup('batch_independent'), 'second available head');
+	const batchToken = randomUUID();
+	const claimed = await outboxRepository.claimOutboxRows(batchToken, 60, 8);
+	assert.deepEqual(claimed.map(row => row.message_id).sort((a,b) => a-b), [eligibleId, independent]);
+	assert.deepEqual(await outboxRepository.claimOutboxRows(randomUUID(), 60, 8), []);
+	assert.equal(await outboxRepository.ownsOutboxLease(independent, batchToken), true);
+	assert.equal(await outboxRepository.ownsOutboxLease(eligibleId, randomUUID()), false);
+	await outboxRepository.completeOutboxClaim([eligibleId, batchToken]);
+	assert.deepEqual((await outboxRepository.claimOutboxRows(randomUUID(), 60, 8)).map(row => row.message_id), [sibling]);
+	await Query('DELETE FROM message WHERE id IN (?)', [[sibling, independent]]);
 	await Query('DELETE FROM message WHERE conversation_id = ?', [conversationId]);
 	await Query('DELETE FROM message WHERE id = ?', [eligibleId]);
 

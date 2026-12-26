@@ -13,4 +13,3 @@ WHERE c.id=r.id;
 INSERT INTO message_attachment(message_id,file_id)
  SELECT m.id,f.id FROM message m JOIN file_metadata f ON f.owner_id=m.sender_id AND f.storage_path=m.content
  WHERE m.media_type<>'text' AND m.media_type=f.media_type AND f.status='ready' ON CONFLICT DO NOTHING;
-INSERT INTO schema_migrations(id) VALUES ('system_integrity_v1');

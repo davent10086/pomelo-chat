@@ -1,13 +1,12 @@
+import type { RoomTarget } from '@pomelo/contracts';
 import { IGroupChatInfo } from '@/components/CreateGroupChatModal/type';
 import { IFriendInfo } from '@/pages/address-book/type';
 /**
  * 接口参数类型定义
  */
 // 建立 websocket 连接所需要传递的参数类型
-export interface IConnectParams {
-	room: string;
+export interface IConnectParams extends RoomTarget {
 	sender_id: string;
-	type: 'private' | 'group';
 }
 
 /**

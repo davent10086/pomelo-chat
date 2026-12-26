@@ -1,3 +1,4 @@
+import type { ChatControlFrame } from '@pomelo/contracts';
 import { createHistorySync, type HistoryPage } from './history-sync';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -153,29 +154,7 @@ export const useChatSocket = ({ onError }: UseChatSocketOptions) => {
 			};
 			ws.onMessage = async event => {
 				if (epoch !== generation.current) return;
-				const message = safeParse<
-					| IMessageItem
-					| IMessageItem[]
-					| {
-							name?: string;
-							messages?: IMessageItem[];
-							hasMore?: boolean;
-							nextBeforeId?: number;
-							eventCursor?: number;
-							fromSeq?: number;
-							client_msg_id?: string;
-							id?: number;
-							room_seq?: number;
-							room?: string;
-							userId?: number | string;
-							roomSeq?: number;
-							peerReadSeq?: number;
-							message?: string | IMessageItem;
-							code?: string;
-							retryAfterMs?: number;
-							retryable?: boolean;
-					  }
-				>(event.data, []);
+				const message = safeParse<IMessageItem | IMessageItem[] | ChatControlFrame<IMessageItem>>(event.data, []);
 				if (Array.isArray(message)) {
 					rememberPage(message);
 					setHistoryMsg(message.map(item => ({ ...item, status: 'sent' })));

@@ -1,4 +1,4 @@
-import { embedTexts, embeddingModel, indexBatch, vectorsEnabled } from '../embeddings';
+import { embedTexts, embeddingModel, vectorsEnabled } from '../embeddings';
 import { requestUsage } from '../usage';
 import { readAttachment } from './attachment';
 import {
@@ -474,9 +474,7 @@ const pomeloToolSpecs: PomeloToolSpec[] = [
 						if (!room || !(await accessibleRoomType(context.userId, room)))
 							throw new ToolExecutionError('TARGET_UNAVAILABLE', 'Room unavailable.');
 					}
-					const [queryVector] = await embedTexts([keyword], context.signal);
-					for (const room of rooms) await indexBatch(room, context.signal);
-					vector = queryVector;
+					[vector] = await embedTexts([keyword], context.signal);
 				} catch (error) {
 					context.signal?.throwIfAborted();
 					if (error instanceof ToolExecutionError) throw error;

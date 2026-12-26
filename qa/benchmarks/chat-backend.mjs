@@ -57,11 +57,25 @@ export async function startChatBackend(root, options = {}) {
       }
     } finally {
       redis.disconnect();
-      // Cleanup is restricted to the exact database created by this invocation.
-      if (created && /^pomelo_benchmark_test_[a-f0-9]{32}$/.test(database)) { await admin?.end(); await manager.query('DROP DATABASE "'+database+'" WITH (FORCE)'); }
-      await manager.end();
-      if (path.dirname(uploadRoot) !== uploadParent || !path.basename(uploadRoot).startsWith('run-')) throw new Error('Unsafe benchmark upload cleanup');
-      await rm(uploadRoot, { recursive: true, force: true });
+      // Wait for transient connections to leave instead of signalling other roles.
+      try {
+        if (created && /^pomelo_benchmark_test_[a-f0-9]{32}$/.test(database)) {
+          await admin?.end();
+          for (let attempt = 0; ; attempt++) {
+            try {
+              await manager.query('DROP DATABASE "' + database + '"');
+              break;
+            } catch (error) {
+              if (error.code !== '55006' || attempt >= 2) throw error;
+              await new Promise(resolve => setTimeout(resolve, 500));
+            }
+          }
+        }
+      } finally {
+        await manager.end();
+        if (path.dirname(uploadRoot) !== uploadParent || !path.basename(uploadRoot).startsWith('run-')) throw new Error('Unsafe benchmark upload cleanup');
+        await rm(uploadRoot, { recursive: true, force: true });
+      }
     }
   }
   try {
@@ -82,9 +96,17 @@ export async function startChatBackend(root, options = {}) {
     const timer = setTimeout(() => readyReject(new Error('Isolated backend startup timed out')), 60000);
     const redisTarget = env.REDIS_URL_TEST || env.REDIS_URL;
     const instance = instances[index] || { index, port: instancePort, base: `http://127.0.0.1:${instancePort}`, logs: '' };
-    const processChild = spawn(process.execPath, ['-r', require.resolve('ts-node/register/transpile-only'), ...(env.BENCH_DIAGNOSTIC_PRELOAD ? ['-r', env.BENCH_DIAGNOSTIC_PRELOAD] : []), 'src/index.ts'], {
+    const compiled = options.compiled === true;
+    const entry = compiled ? 'dist/index.js' : 'src/index.ts';
+    const preload = env.BENCH_DIAGNOSTIC_PRELOAD;
+    const processChild = spawn(process.execPath, [
+      ...(compiled ? [] : ['-r', require.resolve('ts-node/register/transpile-only')]),
+      ...(preload ? ['-r', preload] : []), entry
+    ], {
       cwd: serverRoot,
-      env: { ...env, NODE_ENV: 'test', PORT: String(instancePort), DATABASE_URL_TEST: url.href, REDIS_KEY_PREFIX: prefix, UPLOAD_ROOT: uploadRoot,
+      env: { ...env, NODE_ENV: compiled ? 'production' : 'test',
+        ...(compiled ? { APP_ENV: 'test', DB_AUTO_MIGRATE: 'true', DATABASE_URL: url.href } : {}),
+        PORT: String(instancePort), DATABASE_URL_TEST: url.href, REDIS_KEY_PREFIX: prefix, UPLOAD_ROOT: uploadRoot,
         ...(redisTarget ? { REDIS_URL: redisTarget } : {}), JWT_SECRET: jwtSecret, TS_NODE_FILES: 'true', REQUEST_LOGS: 'false',
         AI_VECTOR_SEARCH:'false', AI_API_KEY: '', DASHSCOPE_API_KEY: '', DEEPSEEK_API_KEY: '', MCP_SERVERS_JSON: '[]', LIVEKIT_API_KEY: '', LIVEKIT_API_SECRET: '' },
       stdio: ['ignore', 'pipe', 'pipe', ...(env.BENCH_DIAGNOSTIC_PRELOAD ? ['ipc'] : [])]
@@ -180,6 +202,14 @@ export async function startChatBackend(root, options = {}) {
       }
       return clients;
     }
+    // Only fixtures bypass group creation. Sessions and delivery still use the real service.
+    async function seedBroadcastGroup(ids) {
+      const room = randomUUID();
+      const {rows} = await admin.query('INSERT INTO group_chat (name,creator_id,room) VALUES ($1,$2,$3) RETURNING id', ['Broadcast', ids[0], room]);
+      const members = await admin.query('INSERT INTO group_members (group_id,user_id,nickname) SELECT $1,id,username FROM "user" WHERE id=ANY($2::int[])', [rows[0].id, ids]);
+      if (members.rowCount !== ids.length) throw Error('Invalid broadcast fixture');
+      return room;
+    }
     async function probeDatabase() {
       await admin.query('CREATE TABLE benchmark_probe (id BIGSERIAL PRIMARY KEY, payload VARCHAR(64))', []);
       const pool = new Pool({connectionString:url.href,max:10});
@@ -214,6 +244,6 @@ export async function startChatBackend(root, options = {}) {
     }
     return { backendPid: child.pid, instances, stopInstance, restartInstance, controlInstance, revokeRoomAccess,
       versions: { postgresql: version[0].version, redis: /redis_version:([^\r\n]+)/.exec(await redis.info('server'))?.[1] },
-      auditMessages, probeDatabase, databaseDiagnostics, messageErrorTypes, createIndependentPeers, base, auth, rooms, selectedRoom: selected.room, dataset: { users: 11, privateConversations: 10, selectedConversationMessages: 60, lastMessage: 'benchmark-message-060' }, close };
+      auditMessages, seedBroadcastGroup, probeDatabase, databaseDiagnostics, messageErrorTypes, createIndependentPeers, base, auth, rooms, selectedRoom: selected.room, dataset: { users: 11, privateConversations: 10, selectedConversationMessages: 60, lastMessage: 'benchmark-message-060' }, close };
   } catch (error) { await close(); throw error; }
 }

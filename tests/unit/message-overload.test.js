@@ -3,31 +3,27 @@ require('../../server/node_modules/ts-node/register/transpile-only');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const test = require('node:test');
-const { createRoomWriteQueue } = require('../../server/src/modules/messaging/contracts');
+const { createRoomWriteQueue } = require('../../server/src/modules/messaging/room-write-queue');
 const { trackDelivery, acknowledgeDelivery, stopDeliveryObservation } = require('../../server/src/modules/realtime/delivery-observation');
 const { renderMessageMetrics } = require('../../server/src/infrastructure/message-metrics');
 const repository = require('../../server/src/modules/messaging/repository');
 const { better_chat } = require('../../server/src/infrastructure/redis');
 const { startMessagePressure, stopMessagePressure } = require('../../server/src/modules/messaging/pressure');
 const { admitMessage } = require('../../server/src/modules/messaging/pressure');
-const queryModule = require('../../server/src/infrastructure/database-query');
 const { MessageOutboxWorker } = require('../../server/src/modules/messaging/outbox');
 
 test('a write waking a nearly-finished empty outbox scan is delivered without the polling timer', async () => {
-  const transaction = queryModule.withTransaction;
-  const lock = repository.lockAvailableOutboxHead, claim = repository.claimOutboxRows;
+  const claim = repository.claimOutboxRows;
   const complete = repository.completeOutboxClaim;
   const renew = repository.renewOutboxLease;
   let release, scanned, reads = 0;
   const captured = new Promise(resolve => { scanned = resolve; });
   const gate = new Promise(resolve => { release = resolve; });
   const queued = [], delivered = [];
-  queryModule.withTransaction = async fn => fn();
-  repository.lockAvailableOutboxHead = async () => {
+  repository.claimOutboxRows = async () => {
     if (++reads === 1) { scanned(); await gate; return []; }
     return queued.length ? [{ message_id: queued.shift() }] : [];
   };
-  repository.claimOutboxRows = async () => ({ affectedRows: 1 });
   repository.completeOutboxClaim = async () => ({ affectedRows: 1 });
   repository.renewOutboxLease = async () => ({ affectedRows: 1 });
   const worker = new MessageOutboxWorker(async id => { delivered.push(id); });
@@ -43,8 +39,7 @@ test('a write waking a nearly-finished empty outbox scan is delivered without th
     assert.deepEqual(delivered, [99]);
   } finally {
     release(); await worker.stop();
-    queryModule.withTransaction = transaction;
-    repository.lockAvailableOutboxHead = lock; repository.claimOutboxRows = claim;
+    repository.claimOutboxRows = claim;
     repository.completeOutboxClaim = complete;
     repository.renewOutboxLease = renew;
   }
@@ -105,4 +100,62 @@ test('old room pressure isolates new-room writes and stale samples reject new wo
     await stopMessagePressure();
     repository.loadOutboxPressure = load; better_chat.eval = evaluate; better_chat.time = time;
   }
+});
+
+test('calibrated defaults preserve private and user budgets and accept explicit rollback values', async t => {
+  const keys = ['USER_RATE','USER_BURST','PRIVATE_RATE','PRIVATE_BURST','GROUP_RATE','GROUP_BURST','GLOBAL_RATE','GLOBAL_BURST'].map(key => 'MESSAGE_' + key);
+  const before = keys.map(key => process.env[key]);
+  t.after(() => keys.forEach((key,i) => {
+    if (before[i] === undefined) delete process.env[key];
+    else process.env[key] = before[i];
+  }));
+  for (const key of keys) delete process.env[key];
+  const bucket = t.mock.method(require('../../server/src/infrastructure/token-bucket'), 'consumeTokenBuckets', async () => 0);
+  const budgets = async type => {
+    await admitMessage(1, 'calibration', type);
+    return bucket.mock.calls.at(-1).arguments[0].map(({rate, capacity}) => [rate, capacity]);
+  };
+  assert.deepEqual(await budgets('private'), [[5,10], [10,20], [150,50]]);
+  assert.deepEqual(await budgets('group'), [[5,10], [40,20], [150,50]]);
+  process.env.MESSAGE_GROUP_RATE = '20';
+  process.env.MESSAGE_GLOBAL_BURST = '100';
+  assert.deepEqual(await budgets('group'), [[5,10], [20,20], [150,100]]);
+});
+
+test('claim only free slots and wake another room while the first delivery is blocked', {timeout: 3000}, async t => {
+  let unblock, notify, idle;
+  const blocked = new Promise(resolve => { unblock = resolve; });
+  const delivered = new Promise(resolve => { notify = resolve; });
+  const scanned = new Promise(resolve => { idle = resolve; });
+  const pending = [1,2,3,4,5,6,7,8,9], batches = [];
+  let running = 0, peak = 0;
+  t.mock.method(repository, 'claimOutboxRows', async (_token, _lease, limit) => {
+    assert.ok(limit > 0 && limit <= 8 - running);
+    const ids = pending.splice(0, limit);
+    if (ids.length) batches.push(ids);
+    else if (running === 1) idle();
+    return ids.map(message_id => ({message_id, failed_at:message_id === 9 ? new Date() : null}));
+  });
+  for (const key of ['renewOutboxLease','completeOutboxClaim'])
+    t.mock.method(repository, key, async () => ({affectedRows:1}));
+  const recovered = [];
+  const worker = new MessageOutboxWorker(async (id, ctx) => {
+    peak = Math.max(++running, peak);
+    await Promise.resolve();
+    if (id === 1) await blocked;
+    if (ctx.recoverFromHistory) recovered.push(id);
+    if (id === 10) notify();
+    running--;
+  });
+  worker.start();
+  const work = worker.flush();
+  try {
+    await scanned;
+    pending.push(10);
+    void worker.flush();
+    await delivered;
+    assert.equal(peak, 8);
+    assert.deepEqual(batches, [[1,2,3,4,5,6,7,8],[9],[10]]);
+    assert.deepEqual(recovered, [9]);
+  } finally { unblock(); await work; await worker.stop(); }
 });

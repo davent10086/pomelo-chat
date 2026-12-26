@@ -74,6 +74,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@pomelo/contracts": "workspace:*",
     "@types/pg": "^8.23.1",
     "mysql2": "^3.24.5",
     "@types/bcrypt": "^5.0.2",

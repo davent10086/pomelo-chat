@@ -78,7 +78,7 @@ test('web login, responsive conversations, message actions and navigation', asyn
   await page.getByLabel('会话详情').click();
   await expect(page.getByText('共享附件')).toBeVisible();
   const tools = page.getByLabel('会话工具');
-  const turns: Array<{input: string; room?: string; context: { recentMessagesText: string }}> = [];
+  const turns: Array<{input: string; room?: string; context: { availableRoom?: string; recentMessagesText: string }}> = [];
   const reviews = new Map([
     ['为我总结最近的聊天', '设计已定稿 〔设计组〕'],
     ['那昨天呢？', '昨天确认了设计'],
@@ -86,6 +86,11 @@ test('web login, responsive conversations, message actions and navigation', asyn
     ['总结和不存在的人的聊天', '没有找到“不存在的人”'],
   ]);
   const writes: string[] = [];
+  const actionTypes = new Map([
+    ['task-1', 'create_tasks'],
+    ['message-1', 'send_message'],
+    ['edit-1', 'change_task'],
+  ]);
   await page.route('**/assistant/agent/stream', route => {
     const body = route.request().postDataJSON();
     turns.push(body);
@@ -93,10 +98,10 @@ test('web login, responsive conversations, message actions and navigation', asyn
       body.input.includes('完成待办') ? {content:'已找到要变更的待办',actions:[{
         type:'change_task',confirmationId:'edit-1',requiresConfirmation:true,
         payload:{operation:'complete',before:{id:1,title:'确认交付',status:'open'},after:{id:1,title:'确认交付',status:'completed'}}
-      }]} : { content: '已整理建议', actions: body.input.includes('回复对方') ? [{
+      }]} : { content: '已整理建议', actions: body.input.includes('回复小雨') && body.room === 'direct' ? [{
       type: 'send_message', confirmationId: 'message-1', requiresConfirmation: true,
       payload: { room: 'direct', chatType: 'private', content: '明天见' }
-    }] : body.room ? [{
+    }] : body.input === '整理当前聊天里的待办' && body.context?.availableRoom === 'direct' ? [{
       type: 'create_tasks', confirmationId: 'task-1', requiresConfirmation: true,
       payload: { todos: [{ title: '确认交付日期' }] }
     }] : [] };
@@ -105,7 +110,9 @@ test('web login, responsive conversations, message actions and navigation', asyn
   await page.route('**/assistant/actions/confirm', route => {
     const { confirmationId } = route.request().postDataJSON();
     writes.push(confirmationId);
-    return route.fulfill({ json: { code: 200, data: { confirmationId, status: 'completed', type: 'create_tasks' } } });
+    const type = actionTypes.get(confirmationId);
+    if (!type) return route.fulfill({ status: 404, json: { code: 404 } });
+    return route.fulfill({ json: { code: 200, data: { confirmationId, status: 'completed', type } } });
   });
   await tools.getByText('柚子助手', { exact: true }).click();
   const prompt = tools.getByLabel('向 AI 助手提问');
@@ -115,7 +122,8 @@ test('web login, responsive conversations, message actions and navigation', asyn
   await prompt.fill('整理当前聊天里的待办');
   await prompt.press('Enter');
   await expect(tools.getByText('确认交付日期')).toBeVisible();
-  expect(turns[0].room).toBe('direct');
+  expect(turns[0].room).toBeUndefined();
+  expect(turns[0].context).toMatchObject({ availableRoom: 'direct', recentMessagesText: '' });
   expect(writes).toEqual([]);
   await prompt.fill('确认保存');
   await prompt.press('Enter');
@@ -125,11 +133,14 @@ test('web login, responsive conversations, message actions and navigation', asyn
   await prompt.press('Enter');
   await expect.poll(() => turns.length).toBe(2);
   expect(turns[1].room).toBeUndefined();
-  expect(turns[1].context.recentMessagesText).toBe('');
+  expect(turns[1].context.recentMessagesText).toContain('整理当前聊天里的待办');
+  expect(turns[1].context.recentMessagesText).not.toContain('你好呀');
   await expect(tools.getByLabel('发送提问')).toBeVisible();
-  await prompt.fill('帮我回复对方，明天见');
+  // A read-only room hint must not become an implicit send target.
+  await prompt.fill('回复小雨，明天见');
   await prompt.press('Enter');
   await expect(tools.getByLabel('发送预览')).toContainText('明天见');
+  expect(turns[2].room).toBe('direct');
   await prompt.fill('确认保存');
   await prompt.press('Enter');
   await expect(tools.getByText('请核对对应的操作预览')).toBeVisible();
@@ -166,7 +177,7 @@ test('web login, responsive conversations, message actions and navigation', asyn
   await prompt.press('Enter');
   await expect(tools.getByText(/已选中第2条/)).toBeVisible();
   expect(previews).toHaveLength(0);
-  await prompt.fill('把刚才那个发给他');
+  await prompt.fill('把刚才那个发给小雨');
   await prompt.press('Enter');
   await expect(tools.getByLabel('发送预览').last()).toContainText('明天见');
   await expect.poll(()=>previews.length).toBe(1);

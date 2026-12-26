@@ -95,7 +95,7 @@ export const admitMessage = async (
 				key: `message:{admission}:room:${room}`,
 				rate: positiveSetting(
 					type === 'group' ? 'MESSAGE_GROUP_RATE' : 'MESSAGE_PRIVATE_RATE',
-					type === 'group' ? 20 : 10
+					type === 'group' ? 40 : 10
 				),
 				capacity: positiveSetting(
 					type === 'group' ? 'MESSAGE_GROUP_BURST' : 'MESSAGE_PRIVATE_BURST',
@@ -105,7 +105,7 @@ export const admitMessage = async (
 			{
 				key: 'message:{admission}:global',
 				rate: positiveSetting('MESSAGE_GLOBAL_RATE', 150),
-				capacity: positiveSetting('MESSAGE_GLOBAL_BURST', 100)
+				capacity: positiveSetting('MESSAGE_GLOBAL_BURST', 50)
 			}
 		]);
 		if (retry > 0) throw new MessageOverloadError('rate_limit', retry);
